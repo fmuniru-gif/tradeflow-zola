@@ -34,10 +34,9 @@
     return prefix + '-' + date.replace(/-/g, '') + '-' + crypto.randomUUID().slice(0, 13).replace('-', '').toUpperCase();
   }
 
-  function paymentTerms(fields) {
+  function paymentTerms(fields, total) {
     const date = fields.date.value;
     const agreement = new Date(date + 'T00:00:00Z');
-    const total = cents(fields.total.value);
     const initial = cents(fields.initial.value);
     const minimum = Math.round(total * 0.60);
     const dueDate = Number.isFinite(agreement.getTime())
@@ -47,7 +46,10 @@
   }
 
   function field(name, label, attributes) {
-    const id = 'bnpl-' + name;
+    return inputField('bnpl-' + name, name, label, attributes);
+  }
+
+  function inputField(id, name, label, attributes) {
     return `<div class="field"><label for="${id}">${label}</label><input id="${id}" name="${name}" ${attributes}></div>`;
   }
 
@@ -81,6 +83,98 @@
     return price > 0 ? price.toFixed(2) : '';
   }
 
+  function productRow(prefix, index) {
+    const id = prefix + '-product-' + index;
+    return `<div data-undertaking-product class="card" style="margin-bottom:8px">
+      <div class="grid g2">
+        ${inputField(id, 'product', 'Product / model', `list="${prefix}-products" maxlength="120" required`)}
+        ${inputField(id + '-quantity', 'quantity', 'Quantity', 'type="number" min="1" max="9999" step="1" value="1" required')}
+        ${inputField(id + '-price', 'unitPrice', 'Unit price (GH₵)', moneyInput)}
+        <div class="field"><span class="muted">Line total</span><output data-line-total></output></div>
+        ${prefix === 'bnpl' ? inputField(id + '-serial', 'serial', 'Serial number (optional)', 'maxlength="65" spellcheck="false"') : ''}
+      </div>
+      <button class="btn sm ghost" type="button" data-remove-product>Remove product</button>
+    </div>`;
+  }
+
+  function productEditorHTML(prefix) {
+    return `<h3>Products</h3>
+      <p class="muted">Select a product from the open month to load its selling price. Enter the agreed unit price and quantity for each item.</p>
+      <datalist id="${prefix}-products">${productOptionsHTML(currentProductNames())}</datalist>
+      <div data-product-rows data-next-row="2">${productRow(prefix, 1)}</div>
+      <button class="btn sm ghost" type="button" data-add-product>Add product</button>`;
+  }
+
+  const rowInput = (row, name) => row.querySelector(`[name="${name}"]`);
+
+  function editProductRows(form, button, prefix) {
+    const rows = form.querySelector('[data-product-rows]');
+    if (button.matches('[data-add-product]')) {
+      rows.insertAdjacentHTML('beforeend', productRow(prefix, rows.dataset.nextRow++));
+      rows.lastElementChild.querySelector('input').focus();
+      return true;
+    }
+    if (button.matches('[data-remove-product]')) {
+      if (rows.children.length > 1) button.closest('[data-undertaking-product]').remove();
+      return true;
+    }
+    return false;
+  }
+
+  function resetProductRows(form, prefix) {
+    const rows = form.querySelector('[data-product-rows]');
+    rows.innerHTML = productRow(prefix, 1);
+    rows.dataset.nextRow = '2';
+  }
+
+  function fillProductPrice(input) {
+    if (input.name !== 'product') return;
+    const price = selectedPrice(input);
+    if (price !== null) rowInput(input.closest('[data-undertaking-product]'), 'unitPrice').value = price;
+  }
+
+  function productValues(form) {
+    const goods = Array.from(form.querySelectorAll('[data-undertaking-product]'), row => {
+      const name = rowInput(row, 'product').value.trim().replace(/\s+/g, ' ');
+      const quantity = Number(rowInput(row, 'quantity').value);
+      const unitPrice = cents(rowInput(row, 'unitPrice').value);
+      const serial = rowInput(row, 'serial')?.value.trim();
+      return { name, quantity, unitPrice, serial, total: quantity * unitPrice };
+    });
+    const total = goods.reduce((sum, item) => sum + (item.total || 0), 0);
+    return { goods, total };
+  }
+
+  function requireGoods(form) {
+    const values = productValues(form);
+    if (!values.goods.length || values.goods.some(item => !item.name || !Number.isInteger(item.quantity)
+      || item.quantity < 1 || !(item.unitPrice > 0))) {
+      throw Error('Enter a product, whole-number quantity and positive unit price on each product line.');
+    }
+    if (!Number.isSafeInteger(values.total) || values.total > 9999999999) throw Error('The agreement total is too large.');
+    return values;
+  }
+
+  function updateGoods(form) {
+    const { goods, total } = productValues(form);
+    const outputs = form.querySelectorAll('[data-line-total]');
+    goods.forEach((item, index) => {
+      outputs[index].textContent = item.total > 0 ? 'GH₵ ' + amount(item.total) : '';
+    });
+    return total;
+  }
+
+  function writeGoods(pdf, span, goods) {
+    pdf.ensureSpace(65);
+    pdf.y += 7;
+    pdf.heading('Goods covered', 12);
+    pdf.table(['Product / model', 'Qty', 'Unit price (GHS)', 'Line total (GHS)'],
+      goods.map(good => [
+        good.name + (good.serial ? ' | Serial: ' + good.serial : ''),
+        String(good.quantity), amount(good.unitPrice), amount(good.total)
+      ]), [span - 224, 36, 94, 94]);
+  }
+
   function viewHTML() {
     if (!canGenerate()) return '';
     return `<section class="card" style="max-width:850px">
@@ -93,17 +187,13 @@
           ${field('employer', 'Employer / place of work', 'maxlength="120" required')}
           ${field('card', 'Ghana Card number', 'maxlength="30" spellcheck="false" required')}
         </div>
-        <h3>Product and payment</h3>
+        ${productEditorHTML('bnpl')}
+        <h3>Payment</h3>
         <div class="grid g2">
-          ${field('product', 'Product / model', 'list="bnpl-products" maxlength="120" required')}
-          <datalist id="bnpl-products">${productOptionsHTML(currentProductNames())}</datalist>
-          ${field('serial', 'Serial number (optional)', 'maxlength="65" spellcheck="false"')}
           ${field('date', 'Agreement date', `${dateInput} value="${today()}"`)}
           ${field('receipt', 'Sale receipt reference (optional)', 'maxlength="65" spellcheck="false"')}
-          ${field('total', 'Regular selling price / agreed total (GH₵)', moneyInput)}
           ${field('initial', 'Upfront payment (GH₵)', moneyInput)}
         </div>
-        <p class="muted">Choose a product from the open month to load its selling price. You can edit the amount to match the regular price agreed at the shop.</p>
         <p data-bnpl-payment aria-live="polite"></p>
         <p class="muted">Customer details appear in the PDF and are kept only in this form until you generate it or leave the page. Store the signed copies securely.</p>
         <div class="row">
@@ -116,29 +206,33 @@
   }
 
   function updatePayment(form) {
-    const terms = paymentTerms(form.elements);
+    const terms = paymentTerms(form.elements, updateGoods(form));
     const parts = [];
-    if (terms.total > 0) parts.push('Minimum upfront payment GH₵ ' + amount(terms.minimum));
+    if (terms.total > 0) {
+      parts.push('Package total GH₵ ' + amount(terms.total), 'Minimum upfront payment GH₵ ' + amount(terms.minimum));
+    }
     if (terms.initial > 0 && terms.balance >= 0) parts.push('Balance GH₵ ' + amount(terms.balance));
     if (terms.dueDate) parts.push('Due ' + formatDate(terms.dueDate));
     form.querySelector('[data-bnpl-payment]').textContent = parts.join(' · ');
   }
 
-  function readAgreement(fields) {
-    const details = Object.fromEntries(['customer', 'phone', 'employer', 'card', 'product', 'serial', 'receipt'].map(
+  function readAgreement(form) {
+    const fields = form.elements;
+    const details = Object.fromEntries(['customer', 'phone', 'employer', 'card', 'receipt'].map(
       fieldName => [fieldName, fields[fieldName].value.trim().replace(/\s+/g, ' ')]
     ));
-    if (['customer', 'phone', 'employer', 'card', 'product'].some(key => !details[key])) {
-      throw Error('Enter the customer’s full name, telephone, workplace, Ghana Card number and product.');
+    if (['customer', 'phone', 'employer', 'card'].some(key => !details[key])) {
+      throw Error('Enter the customer’s full name, telephone, workplace and Ghana Card number.');
     }
     const digits = details.phone.replace(/\D/g, '');
     if (!/^\+?[\d() -]+$/.test(details.phone) || digits.length < 7 || digits.length > 15) {
       throw Error('Enter a valid telephone number.');
     }
-    const terms = paymentTerms(fields);
+    const { goods, total } = requireGoods(form);
+    const terms = paymentTerms(fields, total);
     if (!terms.dueDate || terms.day < 20) throw Error('Set the agreement date from the 20th through the last day of the offer month.');
     requireUpfront(terms.total, terms.initial, 60);
-    return { ...details, ...terms, ref: reference('BNPL', terms.date), representative: session.cashier };
+    return { ...details, ...terms, goods, ref: reference('BNPL', terms.date), representative: session.cashier };
   }
 
   async function buildUndertakingPDF(agreement, title, body, signatureLabel, signatory) {
@@ -263,18 +357,17 @@
   }
 
   function buildPDF(agreement) {
-    return buildUndertakingPDF(agreement, 'BUY NOW, PAY LATER UNDERTAKING', ({ pdf, write, item, span }) => {
-      pdf.heading('Customer and goods', 12);
+    return buildUndertakingPDF(agreement, 'BUY NOW, PAY LATER UNDERTAKING', ({ pdf, write, item, span, keepWithSignatures }) => {
+      pdf.heading('Customer details', 12);
       item('Full name', agreement.customer);
       item('Telephone', agreement.phone);
       item('Employer / workplace', agreement.employer);
       item('Ghana Card number', agreement.card);
-      item('Product / model', agreement.product);
-      if (agreement.serial) item('Serial number', agreement.serial);
       if (agreement.receipt) item('Sale receipt reference', agreement.receipt);
-      pdf.y += 8;
+      writeGoods(pdf, span, agreement.goods);
+      pdf.ensureSpace(65);
       pdf.heading('Payment schedule', 12);
-      pdf.table(['Regular price (GHS)', 'Upfront payment (GHS)', 'Balance due (GHS)', 'Pay balance by'],
+      pdf.table(['Package total (GHS)', 'Upfront payment (GHS)', 'Balance due (GHS)', 'Pay balance by'],
         [[amount(agreement.total), amount(agreement.initial), amount(agreement.balance), formatDate(agreement.dueDate)]],
         [span / 4, span / 4, span / 4, span / 4]);
 
@@ -283,6 +376,7 @@
         'Zola Electronics Zone agrees to release the goods after receiving the upfront payment. The total is the regular selling price, split into two payments with no extra charge for using the offer.',
         'This undertaking records the agreement. Keep the signed undertaking and the separate receipts for payments made. Each party should retain a signed copy.'
       ];
+      keepWithSignatures(terms, 6 * terms.length);
       terms.forEach(term => { write(term); pdf.y += 6; });
     }, 'Customer signature');
   }
@@ -294,24 +388,32 @@
   document.addEventListener('input', event => {
     const form = event.target.form;
     if (form?.id !== formId || !canGenerate()) return;
-    if (event.target === form.elements.product) {
-      const price = selectedPrice(event.target);
-      if (price !== null) form.elements.total.value = price;
-    }
+    fillProductPrice(event.target);
     updatePayment(form);
   });
 
+  document.addEventListener('click', event => {
+    const button = event.target.closest?.('button');
+    const form = button?.form;
+    if (form?.id !== formId || !canGenerate()) return;
+    if (editProductRows(form, button, 'bnpl')) updatePayment(form);
+  });
+
   document.addEventListener('reset', event => {
-    if (event.target.id !== formId) return;
-    event.target.querySelector('[data-bnpl-status]').textContent = '';
-    queueMicrotask(() => updatePayment(event.target));
+    const form = event.target;
+    if (form.id !== formId) return;
+    form.querySelector('[data-bnpl-status]').textContent = '';
+    queueMicrotask(() => {
+      resetProductRows(form, 'bnpl');
+      updatePayment(form);
+    });
   });
 
   document.addEventListener('submit', event => {
     const form = event.target;
     if (form.id !== formId) return;
     event.preventDefault();
-    submitAgreement(form, 'bnpl-undertaking', () => readAgreement(form.elements), buildPDF);
+    submitAgreement(form, 'bnpl-undertaking', () => readAgreement(form), buildPDF);
   });
 
   async function submitAgreement(form, route, read, build) {
@@ -343,6 +445,7 @@
   ZEZMS.bnplUndertaking = Object.freeze({ canGenerate, viewHTML, refreshProducts, clearForm });
   ZEZMS.undertakingDocuments = Object.freeze({
     canGenerate, cents, amount, formatDate, today, moneyInput, dateInput, reference, requireUpfront,
-    currentProductNames, productOptionsHTML, selectedPrice, buildUndertakingPDF, submitAgreement
+    inputField, rowInput, productEditorHTML, editProductRows, resetProductRows, fillProductPrice,
+    requireGoods, updateGoods, writeGoods, buildUndertakingPDF, submitAgreement
   });
 }());
