@@ -9,13 +9,13 @@ function edits() {
   const render = '    if (!mountedFromCurrentVelocity) root.innerHTML = viewManagementSection(currentView);';
   const logout = 'async function logout(){if(ZEZMS.cloudSync';
   return [
-    [customerRoute, customerRoute + "\n    'bnpl-undertaking': { title: 'Buy Now, Pay Later Undertaking' },"],
-    [customerNav, customerNav + "\n        { view: 'bnpl-undertaking', label: 'Buy Now, Pay Later', icon: '📄' },"],
-    [customerRenderer, "    if (sectionKey === 'bnpl-undertaking') return ZEZMS.bnplUndertaking.viewHTML();\n\n" + customerRenderer],
-    [viewPermission, "    if (view === 'bnpl-undertaking') return ZEZMS.bnplUndertaking?.canGenerate() === true;\n\n" + viewPermission],
-    [accessWrapper, accessWrapper.replace("\n", "\n      if (view === 'bnpl-undertaking') return canOpenView(view);\n")],
+    [customerRoute, customerRoute + "\n    'bnpl-undertaking': { title: 'Buy Now, Pay Later Undertaking' },\n    'institutional-undertaking': { title: 'Institutional Payment Undertaking' },"],
+    [customerNav, customerNav + "\n        { view: 'bnpl-undertaking', label: 'Buy Now, Pay Later', icon: '📄' },\n        { view: 'institutional-undertaking', label: 'Institutional Payment Plans', icon: '📄' },"],
+    [customerRenderer, "    if (sectionKey === 'bnpl-undertaking') return ZEZMS.bnplUndertaking.viewHTML();\n    if (sectionKey === 'institutional-undertaking') return ZEZMS.institutionalUndertaking.viewHTML();\n\n" + customerRenderer],
+    [viewPermission, "    if (view === 'bnpl-undertaking' || view === 'institutional-undertaking') return ZEZMS.bnplUndertaking?.canGenerate() === true;\n\n" + viewPermission],
+    [accessWrapper, accessWrapper.replace("\n", "\n      if (view === 'bnpl-undertaking' || view === 'institutional-undertaking') return canOpenView(view);\n")],
     [render,
-      "    const undertakingForm = currentView === 'bnpl-undertaking' && root.querySelector('#bnplUndertakingForm');\n    if (undertakingForm) ZEZMS.bnplUndertaking.refreshProducts(undertakingForm);\n    else if (!mountedFromCurrentVelocity) root.innerHTML = viewManagementSection(currentView);"],
+      "    const undertakingFormId = { 'bnpl-undertaking': 'bnplUndertakingForm', 'institutional-undertaking': 'institutionalUndertakingForm' }[currentView];\n    const undertakingForm = undertakingFormId && root.querySelector('#' + undertakingFormId);\n    if (undertakingForm) ZEZMS.bnplUndertaking.refreshProducts(undertakingForm);\n    else if (!mountedFromCurrentVelocity) root.innerHTML = viewManagementSection(currentView);"],
     [logout, 'async function logout(){ZEZMS.bnplUndertaking?.clearForm();if(ZEZMS.cloudSync']
   ];
 }
