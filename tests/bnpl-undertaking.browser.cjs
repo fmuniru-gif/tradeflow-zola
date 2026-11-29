@@ -82,7 +82,7 @@ test('product search follows the open month and refreshes while preserving the u
     const options = () => page.locator('#bnpl-products option').evaluateAll(items => items.map(item => item.value));
     assert.deepEqual(await options(), ['Current Freezer', 'Synthetic Television 55']);
     const product = page.getByLabel('Product / model');
-    const price = page.getByLabel('Regular selling price');
+    const price = page.getByLabel('Unit price');
     await product.fill('Historical Television');
     assert.equal(await price.inputValue(), '');
     await product.fill('Synthetic Television 55');
@@ -109,7 +109,7 @@ test('product search follows the open month and refreshes while preserving the u
   }
 });
 
-test('Owner generates a branded A4 undertaking with validated terms, exact customer data and no saved records', async () => {
+test('Owner generates a branded A4 BNPL package with validated totals, exact customer data and no saved records', async () => {
   const { page, context, errors } = await fixture('OWNER', { width: 1280, height: 900 });
   try {
     const before = await snapshot(page);
@@ -120,24 +120,32 @@ test('Owner generates a branded A4 undertaking with validated terms, exact custo
     await page.getByLabel('Employer / place of work').fill('Synthetic Teaching Hospital');
     await page.getByLabel('Ghana Card number').fill('GHA-000000000-0');
     await page.getByLabel('Product / model').fill('Synthetic Television 55');
-    assert.equal(await page.getByLabel('Regular selling price').inputValue(), '4000.00');
-    await page.getByLabel('Regular selling price').fill('4300.01');
+    assert.equal(await page.getByLabel('Unit price').inputValue(), '4000.00');
+    await page.getByLabel('Unit price').fill('4300.01');
     await page.getByLabel('Serial number').fill('SN-SYN-001');
+    await page.getByRole('button', { name: 'Add product' }).click();
+    await page.getByLabel('Product / model').nth(1).fill('Current Freezer');
+    assert.equal(await page.getByLabel('Unit price').nth(1).inputValue(), '3000.00');
+    await page.getByLabel('Quantity').nth(1).fill('2');
+    await page.getByRole('button', { name: 'Add product' }).click();
+    await page.getByRole('button', { name: 'Remove product' }).nth(2).click();
+    assert.equal(await page.getByLabel('Product / model').count(), 2);
+    assert.match(await page.locator('[data-bnpl-payment]').innerText(), /Package total GH₵ 10,300\.01/);
     await page.getByLabel('Sale receipt reference').fill('RCP-SYNTHETIC');
     await page.getByLabel('Agreement date').fill('2028-02-19');
-    await page.getByLabel('Upfront payment').fill('2700');
+    await page.getByLabel('Upfront payment').fill('6500');
     const generate = page.getByRole('button', { name: 'Generate A4 PDF' });
     await generate.click();
     assert.match(await page.locator('[data-bnpl-status]').innerText(), /from the 20th/);
     await page.getByLabel('Agreement date').fill('2028-02-20');
-    await page.getByLabel('Upfront payment').fill('2580.00');
+    await page.getByLabel('Upfront payment').fill('6180.00');
     await generate.click();
     assert.match(await page.locator('[data-bnpl-status]').innerText(), /at least 60%/);
-    await page.getByLabel('Upfront payment').fill('4300.01');
+    await page.getByLabel('Upfront payment').fill('10300.01');
     await generate.click();
     assert.match(await page.locator('[data-bnpl-status]').innerText(), /leave a balance/);
-    await page.getByLabel('Upfront payment').fill('3440.01');
-    assert.match(await page.locator('[data-bnpl-payment]').innerText(), /860\.00.*29 February 2028/);
+    await page.getByLabel('Upfront payment').fill('8240.01');
+    assert.match(await page.locator('[data-bnpl-payment]').innerText(), /2,060\.00.*29 February 2028/);
     await page.evaluate(() => render());
     assert.equal(await page.getByLabel('Ghana Card number').inputValue(), 'GHA-000000000-0');
 
@@ -155,12 +163,13 @@ test('Owner generates a branded A4 undertaking with validated terms, exact custo
     const pdfText = execFileSync('pdftotext', ['-layout', pdf, '-'], { encoding: 'utf8' });
     for (const value of ['ZOLA ELECTRONICS ZONE', 'zolaelectronicszone.com', 'Synthetic Tɛst Customer', '+233 55 000 0000',
       'Synthetic Teaching Hospital', 'GHA-000000000-0', 'Synthetic Television 55', 'SN-SYN-001', 'RCP-SYNTHETIC',
-      '4,300.01', '3,440.01', '860.00', '29 February 2028', 'Synthetic Staff',
+      'Current Freezer', '6,000.00', '10,300.01', '8,240.01', '2,060.00', '29 February 2028', 'Synthetic Staff',
       'For Zola Electronics Zone', 'Customer signature']) {
       assert.ok(pdfText.includes(value), value);
     }
     assert.match(body, /0054025b00730074/i, 'PDF preserves Unicode spelling in ActualText');
     assert.equal(await page.getByLabel('Ghana Card number').inputValue(), '');
+    assert.equal(await page.getByLabel('Product / model').count(), 1);
     assert.match(await page.locator('[data-bnpl-status]').innerText(), /PDF generated/);
     assert.deepEqual(await snapshot(page), before);
     assert.deepEqual(errors, []);
@@ -169,7 +178,7 @@ test('Owner generates a branded A4 undertaking with validated terms, exact custo
   }
 });
 
-test('institutional plans accept a larger upfront payment, validate the schedule and print the grace and penalty terms', async () => {
+test('institutional plans print the entered daily penalty rate and first-instalment grace only', async () => {
   const { page, context, errors } = await fixture('OWNER', { width: 1280, height: 900 });
   try {
     const before = await snapshot(page);
@@ -197,6 +206,16 @@ test('institutional plans accept a larger upfront payment, validate the schedule
     await page.getByRole('button', { name: 'Add instalment' }).click();
     await page.getByLabel('Instalment due date').nth(1).fill('2028-02-14');
     await page.getByLabel('Instalment amount').nth(1).fill('1999.99');
+    const grace = page.getByLabel('First instalment grace period');
+    const penalty = page.getByLabel('Daily late-payment penalty');
+    assert.equal(await grace.inputValue(), '');
+    assert.equal(await penalty.inputValue(), '');
+    await grace.fill('3.5');
+    assert.equal(await grace.evaluate(input => input.validity.stepMismatch), true);
+    await grace.fill('3');
+    await penalty.fill('-1');
+    assert.equal(await penalty.evaluate(input => input.validity.rangeUnderflow), true);
+    await penalty.fill('0.375');
     const generate = page.getByRole('button', { name: 'Generate A4 PDF' });
     const status = page.locator('[data-bnpl-status]');
     await generate.click();
@@ -231,13 +250,16 @@ test('institutional plans accept a larger upfront payment, validate the schedule
     for (const value of ['INSTITUTIONAL PAYMENT UNDERTAKING', 'zolaelectronicszone.com', 'Synthetic Sɔfa',
       'SYN-PO-5', 'Collect from the showroom', 'Synthetic Television 55', 'Current Freezer', '8,000.00',
       '10,500.00', '6,000.00', '4,500.00', '4 February 2028', '14 February 2028', '2,000.00',
-      'five working days after its due date', 'excluding public holidays in Ghana',
-      'one-time penalty of 1% applies to that unpaid overdue amount', 'does not compound', 'For the organisation']) {
+      'Only instalment 1 has 3 working days of grace after its due date', 'Ghanaian public holidays',
+      'for later instalments, the day after the due date', '0.375% per calendar day',
+      'unpaid overdue principal until that principal is paid', 'Accrued penalties remain payable', 'For the organisation']) {
       assert.ok(pdfText.includes(value), value);
     }
     assert.equal(await page.getByLabel('Organisation name').inputValue(), '');
     assert.equal(await page.getByLabel('Product / model').count(), 1);
     assert.equal(await page.getByLabel('Instalment due date').count(), 1);
+    assert.equal(await grace.inputValue(), '');
+    assert.equal(await penalty.inputValue(), '');
     assert.deepEqual(await snapshot(page), before);
     assert.deepEqual(errors, []);
   } finally {
