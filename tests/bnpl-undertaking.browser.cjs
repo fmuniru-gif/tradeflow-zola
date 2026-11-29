@@ -39,7 +39,7 @@ async function fixture(role, viewport) {
   const errors = [];
   page.on('pageerror', error => errors.push(String(error)));
   await page.goto(origin + '/index.html');
-  await page.waitForFunction(() => !!window.ZEZMS?.bnplUndertaking);
+  await page.waitForFunction(() => !!window.ZEZMS?.institutionalUndertaking);
   await page.evaluate(() => ZEZMS.cloudSync.waitUntilReady(10000));
   await page.waitForFunction(() => !!localStorage.getItem('zezms_commercial_m5a1_state'));
   await page.evaluate(role => {
@@ -132,12 +132,12 @@ test('Owner generates a branded A4 undertaking with validated terms, exact custo
     await page.getByLabel('Agreement date').fill('2028-02-20');
     await page.getByLabel('Upfront payment').fill('2580.00');
     await generate.click();
-    assert.match(await page.locator('[data-bnpl-status]').innerText(), /60–70%/);
-    await page.getByLabel('Upfront payment').fill('3010.02');
+    assert.match(await page.locator('[data-bnpl-status]').innerText(), /at least 60%/);
+    await page.getByLabel('Upfront payment').fill('4300.01');
     await generate.click();
-    assert.match(await page.locator('[data-bnpl-status]').innerText(), /60–70%/);
-    await page.getByLabel('Upfront payment').fill('2580.01');
-    assert.match(await page.locator('[data-bnpl-payment]').innerText(), /1,720\.00.*29 February 2028/);
+    assert.match(await page.locator('[data-bnpl-status]').innerText(), /leave a balance/);
+    await page.getByLabel('Upfront payment').fill('3440.01');
+    assert.match(await page.locator('[data-bnpl-payment]').innerText(), /860\.00.*29 February 2028/);
     await page.evaluate(() => render());
     assert.equal(await page.getByLabel('Ghana Card number').inputValue(), 'GHA-000000000-0');
 
@@ -155,13 +155,89 @@ test('Owner generates a branded A4 undertaking with validated terms, exact custo
     const pdfText = execFileSync('pdftotext', ['-layout', pdf, '-'], { encoding: 'utf8' });
     for (const value of ['ZOLA ELECTRONICS ZONE', 'zolaelectronicszone.com', 'Synthetic Tɛst Customer', '+233 55 000 0000',
       'Synthetic Teaching Hospital', 'GHA-000000000-0', 'Synthetic Television 55', 'SN-SYN-001', 'RCP-SYNTHETIC',
-      '4,300.01', '2,580.01', '1,720.00', '29 February 2028', 'Synthetic Staff',
+      '4,300.01', '3,440.01', '860.00', '29 February 2028', 'Synthetic Staff',
       'For Zola Electronics Zone', 'Customer signature']) {
       assert.ok(pdfText.includes(value), value);
     }
     assert.match(body, /0054025b00730074/i, 'PDF preserves Unicode spelling in ActualText');
     assert.equal(await page.getByLabel('Ghana Card number').inputValue(), '');
     assert.match(await page.locator('[data-bnpl-status]').innerText(), /PDF generated/);
+    assert.deepEqual(await snapshot(page), before);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test('institutional plans accept a larger upfront payment, validate the schedule and print the grace and penalty terms', async () => {
+  const { page, context, errors } = await fixture('OWNER', { width: 1280, height: 900 });
+  try {
+    const before = await snapshot(page);
+    await page.locator('#mainNav [data-group="management"] .nav-group-toggle').click();
+    await page.getByRole('button', { name: 'Institutional Payment Plans' }).click();
+    const options = await page.locator('#institutional-products option').evaluateAll(items => items.map(item => item.value));
+    assert.deepEqual(options, ['Current Freezer', 'Synthetic Television 55']);
+    await page.getByLabel('Organisation name').fill('Synthetic Training Centre');
+    await page.getByLabel('Organisation address').fill('Tamale, Ghana');
+    await page.getByLabel('Authorised signatory').fill('Synthetic Sɔfa');
+    await page.getByLabel('Signatory position').fill('Procurement Officer');
+    await page.getByLabel('Telephone number').fill('055 000 0000');
+    await page.getByLabel('Purchase order / procurement reference').fill('SYN-PO-5');
+    await page.getByLabel('Delivery arrangements').fill('Collect from the showroom');
+    await page.getByLabel('Product / model').fill('Synthetic Television 55');
+    await page.getByLabel('Quantity').fill('2');
+    assert.equal(await page.getByLabel('Unit price').inputValue(), '4000.00');
+    await page.getByRole('button', { name: 'Add product' }).click();
+    await page.getByLabel('Product / model').nth(1).fill('Current Freezer');
+    await page.getByLabel('Unit price').nth(1).fill('2500');
+    const upfront = page.getByLabel('Upfront payment');
+    await upfront.fill('5000');
+    await page.getByLabel('Instalment due date').fill('2028-02-04');
+    await page.getByLabel('Instalment amount').fill('2500');
+    await page.getByRole('button', { name: 'Add instalment' }).click();
+    await page.getByLabel('Instalment due date').nth(1).fill('2028-02-14');
+    await page.getByLabel('Instalment amount').nth(1).fill('1999.99');
+    const generate = page.getByRole('button', { name: 'Generate A4 PDF' });
+    const status = page.locator('[data-bnpl-status]');
+    await generate.click();
+    assert.match(await status.innerText(), /at least 50%/);
+    await upfront.fill('10500');
+    await generate.click();
+    assert.match(await status.innerText(), /leave a balance/);
+    await upfront.fill('6000');
+    await page.getByLabel('Instalment due date').nth(1).fill('2028-02-04');
+    await generate.click();
+    assert.match(await status.innerText(), /in increasing order/);
+    await page.getByLabel('Instalment due date').nth(1).fill('2028-02-14');
+    await generate.click();
+    assert.match(await status.innerText(), /remaining balance of GH₵ 4,500\.00/);
+    await page.getByLabel('Instalment amount').nth(1).fill('2000');
+    await page.evaluate(() => render());
+    assert.equal(await page.getByLabel('Organisation name').inputValue(), 'Synthetic Training Centre');
+    assert.match(await page.locator('[data-institutional-totals]').innerText(), /Balance GH₵ 4,500\.00.*Scheduled GH₵ 4,500\.00/);
+
+    const onDownload = page.waitForEvent('download');
+    await generate.click();
+    const download = await onDownload;
+    assert.match(download.suggestedFilename(), /^INST-20280128-[A-F0-9]+\.pdf$/);
+    const pdf = path.join(output, 'institutional.pdf');
+    await download.saveAs(pdf);
+    const body = fs.readFileSync(pdf).toString('latin1');
+    assert.match(body, /\/MediaBox \[0 0 595\.28 841\.89\]/);
+    assert.match(body, /\/Count 1\b/);
+    assert.match(body, /q \/GS1 gs 595\.28 0 0 841\.89/);
+    assert.match(body, /\(APPROVED\)/);
+    const pdfText = execFileSync('pdftotext', ['-layout', pdf, '-'], { encoding: 'utf8' }).replace(/\s+/g, ' ');
+    for (const value of ['INSTITUTIONAL PAYMENT UNDERTAKING', 'zolaelectronicszone.com', 'Synthetic Sɔfa',
+      'SYN-PO-5', 'Collect from the showroom', 'Synthetic Television 55', 'Current Freezer', '8,000.00',
+      '10,500.00', '6,000.00', '4,500.00', '4 February 2028', '14 February 2028', '2,000.00',
+      'five working days after its due date', 'excluding public holidays in Ghana',
+      'one-time penalty of 1% applies to that unpaid overdue amount', 'does not compound', 'For the organisation']) {
+      assert.ok(pdfText.includes(value), value);
+    }
+    assert.equal(await page.getByLabel('Organisation name').inputValue(), '');
+    assert.equal(await page.getByLabel('Product / model').count(), 1);
+    assert.equal(await page.getByLabel('Instalment due date').count(), 1);
     assert.deepEqual(await snapshot(page), before);
     assert.deepEqual(errors, []);
   } finally {
@@ -179,9 +255,12 @@ test('Admin can open the form on a phone and sign-out discards the draft. Cashie
     await admin.page.evaluate(() => nav('pos'));
     await admin.page.evaluate(() => nav('bnpl-undertaking'));
     assert.equal(await admin.page.getByLabel('Ghana Card number').inputValue(), '');
-    await admin.page.getByLabel('Ghana Card number').fill('GHA-000000001-0');
+    await admin.page.evaluate(() => nav('institutional-undertaking'));
+    await admin.page.getByLabel('Organisation name').fill('Synthetic Draft Organisation');
+    assert.equal(await admin.page.locator('#institutionalUndertakingForm').evaluate(form => form.scrollWidth > form.clientWidth + 1), false);
     await admin.page.evaluate(() => ZEZMS.staffAuth.signOut());
     assert.equal(await admin.page.locator('#bnplUndertakingForm').count(), 0);
+    assert.equal(await admin.page.locator('#institutionalUndertakingForm').count(), 0);
   } finally {
     await admin.context.close();
   }
@@ -191,6 +270,8 @@ test('Admin can open the form on a phone and sign-out discards the draft. Cashie
     assert.equal(await button.evaluate(el => el.style.display), 'none');
     await cashier.page.evaluate(() => nav('bnpl-undertaking'));
     assert.equal(await cashier.page.locator('#bnplUndertakingForm').count(), 0);
+    await cashier.page.evaluate(() => nav('institutional-undertaking'));
+    assert.equal(await cashier.page.locator('#institutionalUndertakingForm').count(), 0);
     assert.deepEqual(cashier.errors, []);
   } finally {
     await cashier.context.close();
