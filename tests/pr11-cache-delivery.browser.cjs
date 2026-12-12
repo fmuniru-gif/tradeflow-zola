@@ -331,7 +331,7 @@ test('the prior delivery uses the versioned update link and keeps the weekly KPI
   await activateNaturally(f);
   await f.context.setOffline(true);await f.page.reload();await ready(f.page);
   const features=await f.page.evaluate(()=>({weekly:typeof ZEZMS.dailyProfit.calculateWeek,
-    stockInSearch:viewStockIn.toString().includes('siProductSearch')}));
+    stockInSearch:Array.from(document.scripts).some(script=>script.textContent.includes('<input id="siProductSearch"'))}));
   assert.deepEqual(features,{weekly:'function',stockInSearch:true});
   assert.deepEqual(await snapshot(f.page),saved);assert.equal(f.errors.length,0,JSON.stringify(f.errors));
  }finally{await f.context.close();}
