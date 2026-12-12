@@ -32,6 +32,7 @@ function transformBnplUndertaking(html, changes, source) {
 }
 
 function withoutBnplUndertaking(html) {
+  html = require('./daily-barcode-transform.cjs').withoutWeeklyProfitStockIn(html);
   const moduleTag = /<script data-zezms-bnpl-undertaking>[\s\S]*?<\/script>/;
   if (!moduleTag.test(html)) return html;
   return transformBnplUndertaking(html.replace(moduleTag, ''), edits().map(([before, after]) => [after, before]));

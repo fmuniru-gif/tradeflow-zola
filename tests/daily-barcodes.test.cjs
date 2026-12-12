@@ -21,6 +21,40 @@ test('missing/partial cost or an orphan receipt produces Unavailable, never an e
  for(const mutate of [s=>delete s.lines[0].fifo,s=>s.lines[0].fifo[0].qty=.5,s=>delete s.lines[0].fifo[0].uCost]){const f=fixture();const s=sale();mutate(s);f.db.sales=[s];assert.equal(f.profit.calculate(today).value,null);assert.equal(f.profit.calculate(today).missing,1);}
  const f=fixture();f.db.receipts=[sale()];assert.equal(f.profit.calculate(today).value,null);f.open(false);assert.equal(f.profit.calculate(today).value,null);f.open(true);f.selection('YEAR');assert.equal(f.profit.calculate(today).value,null);
 });
+test('weekly gross profit includes Monday and Sunday across a year rollover, using the same recorded costs as daily',()=>{
+ const f=fixture();
+ f.db.selectedYear=2027;f.db.selectedMonth=1;
+ const at=(year,month,day,hour=0,minute=0,second=0)=>new Date(year,month-1,day,hour,minute,second).toISOString();
+ f.db.sales=[
+  sale('Prior Sunday',at(2026,12,27,23,59,59)),
+  sale('Monday',at(2026,12,28)),
+  sale('Sunday',at(2027,1,3,23,59,59)),
+  sale('Next Monday',at(2027,1,4)),
+  {...sale('Reversed',at(2026,12,30)),status:'UNDONE'}
+ ];
+ f.db.receipts=[f.db.sales[1],{...f.db.sales[4],status:'VOID'}];
+ f.db.inventoryTxns=[{id:'Q1',type:'SALE_OUT',subtype:'QUICK',date:at(2026,12,31),amount:50,
+  details:{lines:[{qty:1,amount:50,fifo:[{qty:1,uCost:20}]}]}}];
+ const before=JSON.stringify(f.db),week=f.profit.calculateWeek(new Date(2027,0,3,23,59,59));
+ assert.equal(week.value,100);assert.equal(week.count,3);
+ assert.match(week.note,/28 Dec 2026.*3 Jan 2027.*Mon–Sun/);
+ assert.equal(f.profit.calculateWeek(new Date(2027,0,4)).value,35);
+ assert.equal(f.profit.calculateWeek(new Date(2027,0,11)).value,0);
+ assert.equal(f.profit.calculate(new Date(2027,0,3,23,59,59)).value,35);
+ assert.equal(JSON.stringify(f.db),before);assert.equal(f.saves(),0);
+});
+test('weekly gross profit is unavailable on incomplete sale evidence or outside the live Dashboard',()=>{
+ const f=fixture(),monday=new Date(2026,10,2,10),reference=new Date(2026,10,8,10);
+ f.db.sales=[sale('Missing cost',monday.toISOString())];delete f.db.sales[0].lines[0].fifo;
+ assert.equal(f.profit.calculateWeek(reference).missing,1);
+ assert.equal(f.profit.calculateWeek(reference).value,null);
+ f.db.sales=[];f.db.receipts=[sale('Unmatched receipt',monday.toISOString())];
+ assert.equal(f.profit.calculateWeek(reference).value,null);
+ f.open(false);
+ assert.match(f.profit.calculateWeek(reference).note,/current open month/);
+ f.open(true);f.selection('YEAR');
+ assert.match(f.profit.calculateWeek(reference).note,/current open month/);
+});
 test('barcode lookup preserves zeros, matches Product IDs and fails closed on ambiguity/unknown/control characters',()=>{
  const f=fixture();assert.equal(f.api.resolve('001234').id,'P1');assert.equal(f.api.resolve('p1').id,'P1');assert.throws(()=>f.api.resolve('1234'),/No product/);assert.throws(()=>f.api.resolve('unknown'),/No product/);assert.throws(()=>f.api.resolve('12\u000034'),/valid barcode/);f.db.products[1].barcodes=['001234'];assert.throws(()=>f.api.resolve('001234'),/multiple/);
 });
@@ -39,6 +73,11 @@ test('scans select through the existing entry handlers without adding quantity o
 });
 test('apart from the new tile/provider export and helper, every assembled production byte remains exact',()=>{
  const old=execFileSync('git',['show','b762cbda924cb135de43b6f388f323bb007e164e:index.html'],{maxBuffer:32*1024*1024}).toString(),strip=s=>s.replace(/<meta name="zezms-delivery" content="[^"]+">/,'DELIVERY');assert.equal(strip(require('../tools/daily-barcode-transform.cjs').withoutDailyBarcodes(require('../tools/device-sign-in-transform.cjs').withoutDeviceSignIn(html()))),strip(delivery.assembledShell(old)));
+});
+test('the weekly KPI and Stock In search reverse cleanly to the preceding delivery',()=>{
+ const previous=execFileSync('git',['show','33f1981c7f4908c69153fd744d927e1bcffdf6c1:index.html'],{maxBuffer:32*1024*1024}).toString();
+ const strip=s=>s.replace(/<meta name="zezms-delivery" content="[^"]+">/,'DELIVERY');
+ assert.equal(strip(require('../tools/daily-barcode-transform.cjs').withoutWeeklyProfitStockIn(html())),strip(delivery.assembledShell(previous)));
 });
 test('new-product barcode stays a draft until the native Stock In save and remains distinct from Product ID',()=>{
  const f=fixture(),before=JSON.stringify(f.db);f.elements['barcodeInput-siNewName']={value:'0000693213513488'};
