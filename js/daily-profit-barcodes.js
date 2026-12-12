@@ -44,12 +44,10 @@
   const text=unassigned(value),input=document.getElementById('barcodeInput-siNewName');assert(input&&input.isConnected,'The new product form has closed.');input.value=text;input.focus();input.select();
   message('siNewName','Barcode ready. Enter the product details, then Record Stock In to save the product and barcode together.',false);return text;
  }
- function daily(reference){
-  const data=database(),date=reference instanceof Date?reference:new Date(reference||Date.now()),selection=ZEZMS.dashboardRestoration&&ZEZMS.dashboardRestoration.getSelection();
-  if(!Number.isFinite(date.getTime())||!isOpenMonth()||Number(data.selectedYear)!==date.getFullYear()||Number(data.selectedMonth)!==date.getMonth()+1||(selection&&selection.kind&&selection.kind!=='NORMAL'))return {value:null,note:'Live-day KPI · select the current open month',count:0,missing:0};
-  const provider=ZEZMS.executivePerformance;
-  if(!provider||typeof provider.getSaleEvents!=='function')return {value:null,note:'Recorded sale-cost evidence is unavailable',count:0,missing:1};
-  const today=localDateKey(date),events=provider.getSaleEvents(data).events.filter(e=>localDateKey(new Date(e.time))===today);let profit=0,missing=0;
+ function grossProfitInRange(data,saleEvents,start,end,note){
+  const inRange=time=>time>=start&&time<end;
+  const events=saleEvents.filter(event=>inRange(event.time));
+  let profit=0,missing=0;
   events.forEach(e=>{
    const record=e.record,lines=e.source==='quick'?list(record.details&&record.details.lines):list(record.lines);
    const incomplete=lines.some(line=>Array.isArray(line.fifo)&&line.fifo.length&&Math.abs(line.fifo.reduce((n,a)=>n+Number(a.qty||a.units||0),0)-Number(line.qty))>1e-6);
@@ -57,12 +55,93 @@
    if(e.cost==null||!Number.isFinite(e.cost)||!Number.isFinite(revenue)||incomplete){missing++;return;}profit+=revenue-e.cost;
   });
   const receiptIds=new Set(events.filter(e=>e.source==='receipt').map(e=>clean(e.record.receiptNo||e.record.id)));
-  list(data.receipts).forEach(r=>{if(isActiveSaleRecord(r)&&localDateKey(r.date)===today&&!receiptIds.has(clean(r.receiptNo||r.id)))missing++;});
-  return {value:missing?null:Math.round((profit+Number.EPSILON)*100)/100,note:missing?missing+' sale(s) lack complete recorded cost evidence':'Today · after discounts, before VAT/expenses · resets at midnight',count:events.length,missing};
+  list(data.receipts).forEach(r=>{
+   if(isActiveSaleRecord(r)&&inRange(new Date(r.date).getTime())&&!receiptIds.has(clean(r.receiptNo||r.id)))missing++;
+  });
+  return {value:missing?null:Math.round((profit+Number.EPSILON)*100)/100,note:missing?missing+' sale(s) lack complete recorded cost evidence':note,count:events.length,missing};
  }
- function profitTile(){const result=daily();return {value:result.value==null?'Unavailable':fmt(result.value),note:result.note};}
+ function profitResults(reference,includeWeek){
+  const data=database();
+  const date=reference instanceof Date?reference:new Date(reference??Date.now());
+  const selection=ZEZMS.dashboardRestoration&&ZEZMS.dashboardRestoration.getSelection();
+  const unavailable=(note,missing=0)=>({value:null,note,count:0,missing});
+  if(!Number.isFinite(date.getTime())||!isOpenMonth()||Number(data.selectedYear)!==date.getFullYear()||Number(data.selectedMonth)!==date.getMonth()+1||(selection&&selection.kind&&selection.kind!=='NORMAL')){
+   return {daily:unavailable('Live-day KPI · select the current open month'),weekly:unavailable('Current-week KPI · select the current open month')};
+  }
+  const provider=ZEZMS.executivePerformance;
+  if(!provider||typeof provider.getSaleEvents!=='function'){
+   const result=unavailable('Recorded sale-cost evidence is unavailable',1);
+   return {daily:result,weekly:result};
+  }
+  const year=date.getFullYear(),month=date.getMonth(),day=date.getDate();
+  const events=provider.getSaleEvents(data).events;
+  const daily=grossProfitInRange(data,events,new Date(year,month,day),new Date(year,month,day+1),
+   'Today · after discounts, before VAT/expenses · resets at midnight');
+  if(!includeWeek)return {daily};
+  const dayOfMonthMonday=day-((date.getDay()+6)%7);
+  const monday=new Date(year,month,dayOfMonthMonday),sunday=new Date(year,month,dayOfMonthMonday+6);
+  const nextMonday=new Date(year,month,dayOfMonthMonday+7);
+  const dateLabel=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric'});
+  const weekLabel=dateLabel.format(monday)+' – '+dateLabel.format(sunday)+' · Mon–Sun';
+  return {daily,weekly:grossProfitInRange(data,events,monday,nextMonday,weekLabel)};
+ }
+ function daily(reference){return profitResults(reference,false).daily;}
+ function profitTile(result){return {value:result.value==null?'Unavailable':fmt(result.value),note:result.note};}
+ function profitTiles(){
+  const result=profitResults(undefined,true);
+  return {daily:profitTile(result.daily),weekly:profitTile(result.weekly)};
+ }
  function message(id,text,bad){const el=document.getElementById('barcodeStatus-'+id);if(el){el.textContent=text;el.style.color=bad?'#fda4af':'#99f6e4';}}
  function choice(id,value){const el=document.getElementById(id);assert(el,'The entry form has closed. Reopen it before scanning.');assert(Array.from(el.options||[]).some(o=>o.value===value),'This product is not eligible in the current entry/month.');el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));return el;}
+ function mountStockInSearch(){
+  const input=document.getElementById('siProductSearch'),select=document.getElementById('siProduct');
+  const results=document.getElementById('siProductMatches');
+  if(!input||!select||!results||input.dataset.stockInSearchBound)return;
+  input.dataset.stockInSearchBound='true';
+  function close(){results.replaceChildren();results.classList.remove('show');}
+  function search(){
+   close();
+   const query=input.value.trim().toLowerCase();
+   if(!query)return;
+   const matches=[];
+   for(const option of select.options){
+    if(!option.value)continue;
+    const id=option.dataset.productId||'';
+    const ranks=[rankProductMatch(option.value,query),rankProductMatch(id,query)].filter(Boolean);
+    if(ranks.length)matches.push({option,rank:id.toLowerCase()===query?0:Math.min(...ranks)});
+   }
+   matches.sort((a,b)=>a.rank-b.rank||a.option.value.localeCompare(b.option.value));
+   for(const {option} of matches.slice(0,12)){
+    const button=document.createElement('button');
+    button.type='button';button.className='btn sm ghost';button.textContent=option.label;
+    button.addEventListener('click',()=>{choice('siProduct',option.value);select.focus();});
+    results.appendChild(button);
+   }
+   if(!matches.length||matches.length>12){
+    const notice=document.createElement('div');
+    notice.className='none';notice.setAttribute('role','status');
+    notice.textContent=matches.length?'Showing the first 12 matches. Type more to narrow the search.':'No existing product matches.';
+    results.appendChild(notice);
+   }
+   results.classList.add('show');
+  }
+  input.addEventListener('input',search);
+  input.addEventListener('focus',search);
+  select.addEventListener('change',()=>{input.value='';close();});
+  input.addEventListener('keydown',event=>{
+   if(event.key!=='Enter'&&event.key!=='ArrowDown')return;
+   const buttons=results.querySelectorAll('button');
+   if(!buttons.length)return;
+   event.preventDefault();
+   if(event.key==='Enter'&&buttons.length===1)buttons[0].click();
+   else buttons[0].focus();
+  });
+  input.parentElement.addEventListener('keydown',event=>{
+   if(event.key==='Escape'&&results.classList.contains('show')){
+    event.preventDefault();input.focus();close();
+   }
+  });
+ }
  function select(value,id){
   assert(allowed(id),'Sign in with access to this entry form before scanning.');if(id==='siNewName')return stageNewBarcode(value);const product=resolve(value),target=document.getElementById(id);assert(target&&target.isConnected,'The entry form has closed.');
   if(id==='posProduct')pickProduct(product.name);
@@ -96,9 +175,10 @@
    else{const library=await decoder();if(!validCamera(session)){if(camera===session)stopCamera();return;}const reader=new library.BrowserMultiFormatReader();const controls=await reader.decodeFromStream(stream,session.video,(result,error,controls)=>{if(!validCamera(session)){if(controls)controls.stop();if(camera===session)stopCamera();return;}if(result){if(controls)controls.stop();found(result.getText());}});session.controls=controls;if(!validCamera(session))controls.stop();}
   }catch(error){if(session&&camera===session){const p=camera.dialog.querySelector('p');if(p)p.textContent=error.name==='NotAllowedError'?'Camera permission was not granted. Use a handheld scanner or enter the barcode.':clean(error.message);if(camera.stream)camera.stream.getTracks().forEach(t=>t.stop());}else if(!session&&allowed(id))message(id,error.message,true);}
  }
- function styles(){if(document.getElementById('dailyBarcodeStyles'))return;const style=document.createElement('style');style.id='dailyBarcodeStyles';style.textContent='.tf-barcode-entry{margin:8px 0 12px;padding:8px;border:1px solid #475569;border-radius:6px}.tf-barcode-entry label{display:block;font-size:12px;margin-bottom:4px}.tf-barcode-row{display:flex;gap:6px;flex-wrap:wrap}.tf-barcode-entry input,.tf-barcode-mapping input,.tf-barcode-mapping select{box-sizing:border-box;max-width:100%;padding:9px;font:inherit;background:#081221;color:#f8fafc;caret-color:#f8fafc;border:1px solid #64748b;border-radius:5px;color-scheme:dark}.tf-barcode-entry input{flex:1;min-width:120px}.tf-barcode-entry input::placeholder,.tf-barcode-mapping input::placeholder{color:#94a3b8;opacity:1}.tf-barcode-mapping option{color:#f8fafc;background:#081221}.tf-barcode-entry input:focus,.tf-barcode-mapping input:focus,.tf-barcode-mapping select:focus{outline:2px solid #2dd4bf;outline-offset:1px}.tf-barcode-entry p{font-size:12px;margin:5px 0 0}.tf-barcode-camera{box-sizing:border-box;background:#0f172a;color:#f8fafc;border:1px solid #64748b;border-radius:10px;width:min(94vw,560px);max-height:94vh;padding:16px}.tf-barcode-camera::backdrop{background:rgba(0,0,0,.7)}.tf-barcode-camera video{display:block;width:100%;max-height:55vh;background:#000}.tf-barcode-mapping select,.tf-barcode-mapping input{width:100%;margin:5px 0}';document.head.appendChild(style);}
+ function styles(){if(document.getElementById('dailyBarcodeStyles'))return;const style=document.createElement('style');style.id='dailyBarcodeStyles';style.textContent='.tf-stockin-matches{position:static;margin-top:4px}.tf-stockin-matches .btn{display:block;width:100%;margin:0;text-align:left;white-space:normal}.tf-barcode-entry{margin:8px 0 12px;padding:8px;border:1px solid #475569;border-radius:6px}.tf-barcode-entry label{display:block;font-size:12px;margin-bottom:4px}.tf-barcode-row{display:flex;gap:6px;flex-wrap:wrap}.tf-barcode-entry input,.tf-barcode-mapping input,.tf-barcode-mapping select{box-sizing:border-box;max-width:100%;padding:9px;font:inherit;background:#081221;color:#f8fafc;caret-color:#f8fafc;border:1px solid #64748b;border-radius:5px;color-scheme:dark}.tf-barcode-entry input{flex:1;min-width:120px}.tf-barcode-entry input::placeholder,.tf-barcode-mapping input::placeholder{color:#94a3b8;opacity:1}.tf-barcode-mapping option{color:#f8fafc;background:#081221}.tf-barcode-entry input:focus,.tf-barcode-mapping input:focus,.tf-barcode-mapping select:focus{outline:2px solid #2dd4bf;outline-offset:1px}.tf-barcode-entry p{font-size:12px;margin:5px 0 0}.tf-barcode-camera{box-sizing:border-box;background:#0f172a;color:#f8fafc;border:1px solid #64748b;border-radius:10px;width:min(94vw,560px);max-height:94vh;padding:16px}.tf-barcode-camera::backdrop{background:rgba(0,0,0,.7)}.tf-barcode-camera video{display:block;width:100%;max-height:55vh;background:#000}.tf-barcode-mapping select,.tf-barcode-mapping input{width:100%;margin:5px 0}';document.head.appendChild(style);}
  function mount(){
   mountQueued=false;styles();if(camera&&!validCamera(camera))stopCamera();
+  mountStockInSearch();
   Object.keys(TARGETS).forEach(id=>{const target=document.getElementById(id);if(!target||!target.isConnected||!target.getClientRects().length||!allowed(id)||document.getElementById('barcodeInput-'+id))return;
    const box=document.createElement('div');box.className='tf-barcode-entry';box.dataset.barcodeTarget=id;box.innerHTML='<label for="barcodeInput-'+id+'">Barcode / Product ID · '+esc(TARGETS[id].name)+'</label><div class="tf-barcode-row"><input id="barcodeInput-'+id+'" autocomplete="off" spellcheck="false" maxlength="128" placeholder="Scan here, then Enter"><button type="button" class="btn ghost" data-action="find">Find</button><button type="button" class="btn ghost" data-action="camera">Camera</button></div><p id="barcodeStatus-'+id+'" role="status">Scan selects a product. Quantity and posting remain under your control. F8 focuses scanning.</p>';
    if(id==='siNewName'&&target.closest('.row'))target.closest('.row').insertAdjacentElement('afterend',box);else target.closest('.field')?target.closest('.field').insertAdjacentElement('afterend',box):target.insertAdjacentElement('afterend',box);
@@ -118,6 +198,6 @@
  window.addEventListener('pagehide',stopCamera);
  document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCamera();});document.addEventListener('zezms-staff-auth-changed',()=>{stopCamera();schedule();});
  const observer=new MutationObserver(schedule);observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style','hidden']});schedule();
- ZEZMS.dailyProfit=Object.freeze({build:BUILD,calculate:daily,tile:profitTile});
+ ZEZMS.dailyProfit=Object.freeze({build:BUILD,calculate:daily,calculateWeek:reference=>profitResults(reference,true).weekly,tile:()=>profitTile(daily()),tiles:profitTiles});
  ZEZMS.barcodes=Object.freeze({build:BUILD,resolve,setBarcode,prepareNewStockIn,newProductRecord,select,scan,openCamera,stopCamera,mount,_test:{code,aliases,allowed,scope}});
 }());

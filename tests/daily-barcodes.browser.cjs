@@ -26,6 +26,58 @@ test('handheld barcode input selects products in stock, sales, invoice, quotatio
  await f.page.evaluate(()=>ZEZMS.salesPipeline.openQuotationForm());await scan(f.page,'quoteProductSearch');assert.equal(await f.page.locator('#quoteProductSearch').inputValue(),'P1');await f.page.evaluate(()=>closeModal());
  await f.page.evaluate(()=>{nav('proforma-invoices');ZEZMS.proformaInvoiceR67W.newDraft();});await scan(f.page,'pfiProductId');assert.equal(await f.page.locator('#pfiProductId').inputValue(),'P1');assert.equal(await business(f.page),before);
  }finally{await f.context.close();}});
+test('Dashboard shows Weekly Gross Profit alongside daily profit and reflects a sale reversal',async()=>{
+ const f=await fixture();
+ try{
+  await f.page.evaluate(()=>{
+   const now=new Date().toISOString();
+   DB.sales=[{id:'S1',receiptNo:'S1',date:now,subtotal:95,total:110,vatAmount:15,lines:[{qty:1,amount:95,fifo:[{qty:1,uCost:60}]}]}];
+   DB.receipts=[{receiptNo:'S1',date:now,total:110}];
+   nav('dashboard');
+  });
+  const card=f.page.locator('.kpi').filter({has:f.page.getByRole('heading',{name:'Weekly Gross Profit',exact:true})});
+  assert.match(await card.innerText(),/35.00/);
+  assert.match(await card.innerText(),/Mon–Sun/);
+  assert.ok(await f.page.getByRole('heading',{name:'Daily Gross Profit',exact:true}).isVisible());
+  const handle=card.getByRole('button',{name:'Reorder weekly gross profit',exact:true});
+  assert.ok(await handle.isVisible());
+  await handle.press('End');
+  assert.equal(await f.page.locator('.dashboard-kpi-grid .kpi').last().getAttribute('data-zezms-kpi-id'),'weekly-gross-profit');
+  await f.page.evaluate(()=>{DB.sales[0].status='UNDONE';DB.receipts[0].status='VOID';render();});
+  assert.match(await card.innerText(),/0.00/);
+  assert.equal(await f.page.locator('.dashboard-kpi-grid .kpi').last().getAttribute('data-zezms-kpi-id'),'weekly-gross-profit');
+ }finally{await f.context.close();}
+});
+test('mobile Stock In finds existing catalog products by partial name and ID without posting',async()=>{
+ const f=await fixture('OWNER',390);
+ try{
+  await f.page.evaluate(()=>nav('stockin'));
+  const search=f.page.getByRole('searchbox',{name:'Search existing products'});
+  const results=f.page.getByRole('group',{name:'Matching products'});
+  const product=f.page.getByLabel('Existing product',{exact:true});
+  const before=await business(f.page);
+  await f.page.locator('#siQty').fill('3');
+  await search.fill('tv');
+  assert.equal(await results.getByRole('button').count(),2);
+  await search.press('Enter');
+  assert.equal(await product.inputValue(),'');
+  await results.getByRole('button',{name:/Synthetic TV/}).click();
+  assert.equal(await product.inputValue(),'Synthetic TV');
+  await search.fill('p2');
+  await search.press('Enter');
+  assert.equal(await product.inputValue(),'Other TV');
+  await search.fill('no such product');
+  assert.equal(await results.getByRole('status').textContent(),'No existing product matches.');
+  assert.equal(await product.inputValue(),'Other TV');
+  await scan(f.page,'siProduct');
+  assert.equal(await product.inputValue(),'Synthetic TV');
+  assert.equal(await search.inputValue(),'');
+  assert.equal(await f.page.locator('#siQty').inputValue(),'3');
+  const right=await search.evaluate(el=>el.getBoundingClientRect().right);
+  assert.ok(right<=390);
+  assert.equal(await business(f.page),before);
+ }finally{await f.context.close();}
+});
 test('mobile Owner can map a barcode with visible text; duplicates and unknown scans fail safely',async()=>{const f=await fixture('OWNER',390);try{
  await f.page.evaluate(()=>nav('products'));await f.page.waitForSelector('#barcodeMappingCard');await f.page.locator('#barcodeMapProduct').selectOption('P1');await f.page.locator('#barcodeMapCode').fill('00000999');await f.page.getByRole('button',{name:'Link barcode',exact:true}).click();await f.page.waitForFunction(()=>DB.products[0].barcodes.includes('00000999'));assert.equal(await f.page.evaluate(()=>ZEZMS.cloudSync.getOutbox().some(op=>op.patches.some(p=>p.collection==='products'))),true);
  await f.page.locator('#barcodeMapProduct').selectOption('P2');await f.page.getByRole('button',{name:'Link barcode',exact:true}).click();assert.match(await f.page.locator('#barcodeMapStatus').innerText(),/belongs/);
