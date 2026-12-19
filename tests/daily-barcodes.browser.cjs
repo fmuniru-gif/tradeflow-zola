@@ -36,7 +36,7 @@ test('Dashboard shows Weekly Gross Profit alongside daily profit and reflects a 
    nav('dashboard');
   });
   const card=f.page.locator('.kpi').filter({has:f.page.getByRole('heading',{name:'Weekly Gross Profit',exact:true})});
-  assert.match(await card.innerText(),/35.00/);
+  assert.match(await card.innerText(),/(?:^|\s)₵\s*35\.00/);
   assert.match(await card.innerText(),/Mon–Sun/);
   assert.ok(await f.page.getByRole('heading',{name:'Daily Gross Profit',exact:true}).isVisible());
   const handle=card.getByRole('button',{name:'Reorder weekly gross profit',exact:true});
@@ -44,7 +44,7 @@ test('Dashboard shows Weekly Gross Profit alongside daily profit and reflects a 
   await handle.press('End');
   assert.equal(await f.page.locator('.dashboard-kpi-grid .kpi').last().getAttribute('data-zezms-kpi-id'),'weekly-gross-profit');
   await f.page.evaluate(()=>{DB.sales[0].status='UNDONE';DB.receipts[0].status='VOID';render();});
-  assert.match(await card.innerText(),/0.00/);
+  assert.match(await card.innerText(),/(?:^|\s)₵\s*0\.00/);
   assert.equal(await f.page.locator('.dashboard-kpi-grid .kpi').last().getAttribute('data-zezms-kpi-id'),'weekly-gross-profit');
  }finally{await f.context.close();}
 });

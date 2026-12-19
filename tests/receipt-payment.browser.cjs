@@ -165,7 +165,7 @@ async function newProductDeposit(page) {
  await page.locator('#depositWallet').selectOption('Cash in Hand');
  await page.locator('#recordDepositButton').click();
  await page.locator('#modalBody .deposit-receipt').waitFor({timeout:5000});
- assert.match(await page.locator('#modalBody .deposit-receipt').innerText(),/Balance left to pay\s+GH₵\s*50\.00/);
+ assert.match(await page.locator('#modalBody .deposit-receipt').innerText(),/Balance left to pay\s+₵\s*50\.00/);
  return page.evaluate(()=>DB.accountTxns.find(ZEZMS.deposits.isDeposit).receiptNo);
 }
 
@@ -212,7 +212,7 @@ test('Manager records installments and completes Sale Out with the unpaid balanc
   await shop.page.locator('#depositAmount').fill('20');
   await shop.page.locator('#depositWallet').selectOption('Cash in Hand');
   await shop.page.locator('#recordDepositButton').click();
-  assert.match(await shop.page.locator('#modalBody .deposit-receipt').innerText(),/Balance left to pay\s+GH₵\s*30\.00/);
+  assert.match(await shop.page.locator('#modalBody .deposit-receipt').innerText(),/Balance left to pay\s+₵\s*30\.00/);
   await shop.page.evaluate(()=>ZEZMS.cloudSync.pushNow(false));
   await shop.page.locator('#modalBody').getByRole('button',{name:'Sale Out',exact:true}).click();
   assert.equal(await shop.page.locator('#viewTitle').innerText(),'Sale Out');
@@ -274,7 +274,7 @@ test('Manager records installments and completes Sale Out with the unpaid balanc
   await shop.page.locator('#depositAmount').fill('30');
   await shop.page.locator('#depositWallet').selectOption('Cash in Hand');
   await shop.page.locator('#recordDepositButton').click();
-  assert.match(await shop.page.locator('#modalBody .deposit-receipt').innerText(),/Balance left to pay\s+GH₵\s*0\.00/);
+  assert.match(await shop.page.locator('#modalBody .deposit-receipt').innerText(),/Balance left to pay\s+₵\s*0\.00/);
   assert.equal((await checkoutState(shop.page,id)).stock.rStock,3);
   await shop.page.evaluate(()=>ZEZMS.cloudSync.pushNow(false));
   await shop.page.locator('#modalBody').getByRole('button',{name:'Sale Out',exact:true}).click();
@@ -328,7 +328,7 @@ test('cancelling the first installment from two devices deducts it once and leav
   assert.equal(cloud.rows.filter(r=>r.op_id.startsWith('DOR-'+id+'-')).length,1);
   assert.equal(cloud.calls.filter(r=>r.opId.startsWith('DOR-'+id+'-')).length,2);
   await shop.page.getByRole('button',{name:'Record installment',exact:true}).click();
-  assert.match(await shop.page.locator('#modalBody').innerText(),/Balance due GH₵ 100\.00/);
+  assert.match(await shop.page.locator('#modalBody').innerText(),/Balance due ₵ 100\.00/);
  } finally {await main.context.close();await shop.context.close();}
 });
 

@@ -130,7 +130,7 @@ test('Owner generates a branded A4 BNPL package with validated totals, exact cus
     await page.getByRole('button', { name: 'Add product' }).click();
     await page.getByRole('button', { name: 'Remove product' }).nth(2).click();
     assert.equal(await page.getByLabel('Product / model').count(), 2);
-    assert.match(await page.locator('[data-bnpl-payment]').innerText(), /Package total GH₵ 10,300\.01/);
+    assert.match(await page.locator('[data-bnpl-payment]').innerText(), /Package total ₵ 10,300\.01/);
     await page.getByLabel('Sale receipt reference').fill('RCP-SYNTHETIC');
     await page.getByLabel('Agreement date').fill('2028-02-19');
     await page.getByLabel('Upfront payment').fill('6500');
@@ -161,6 +161,7 @@ test('Owner generates a branded A4 BNPL package with validated totals, exact cus
     assert.match(body, /q \/GS1 gs 595\.28 0 0 841\.89/);
     assert.match(body, /\(APPROVED\)/);
     const pdfText = execFileSync('pdftotext', ['-layout', pdf, '-'], { encoding: 'utf8' });
+    assert.match(pdfText, /Unit price \(₵\)/);
     for (const value of ['ZOLA ELECTRONICS ZONE', 'zolaelectronicszone.com', 'Synthetic Tɛst Customer', '+233 55 000 0000',
       'Synthetic Teaching Hospital', 'GHA-000000000-0', 'Synthetic Television 55', 'SN-SYN-001', 'RCP-SYNTHETIC',
       'Current Freezer', '6,000.00', '10,300.01', '8,240.01', '2,060.00', '29 February 2028', 'Synthetic Staff',
@@ -229,11 +230,11 @@ test('institutional plans print the entered daily penalty rate and first-instalm
     assert.match(await status.innerText(), /in increasing order/);
     await page.getByLabel('Instalment due date').nth(1).fill('2028-02-14');
     await generate.click();
-    assert.match(await status.innerText(), /remaining balance of GH₵ 4,500\.00/);
+    assert.match(await status.innerText(), /remaining balance of ₵ 4,500\.00/);
     await page.getByLabel('Instalment amount').nth(1).fill('2000');
     await page.evaluate(() => render());
     assert.equal(await page.getByLabel('Organisation name').inputValue(), 'Synthetic Training Centre');
-    assert.match(await page.locator('[data-institutional-totals]').innerText(), /Balance GH₵ 4,500\.00.*Scheduled GH₵ 4,500\.00/);
+    assert.match(await page.locator('[data-institutional-totals]').innerText(), /Balance ₵ 4,500\.00.*Scheduled ₵ 4,500\.00/);
 
     const onDownload = page.waitForEvent('download');
     await generate.click();
@@ -247,6 +248,7 @@ test('institutional plans print the entered daily penalty rate and first-instalm
     assert.match(body, /q \/GS1 gs 595\.28 0 0 841\.89/);
     assert.match(body, /\(APPROVED\)/);
     const pdfText = execFileSync('pdftotext', ['-layout', pdf, '-'], { encoding: 'utf8' }).replace(/\s+/g, ' ');
+    assert.match(pdfText, /Amount due \(₵\)/);
     for (const value of ['INSTITUTIONAL PAYMENT UNDERTAKING', 'zolaelectronicszone.com', 'Synthetic Sɔfa',
       'SYN-PO-5', 'Collect from the showroom', 'Synthetic Television 55', 'Current Freezer', '8,000.00',
       '10,500.00', '6,000.00', '4,500.00', '4 February 2028', '14 February 2028', '2,000.00',
