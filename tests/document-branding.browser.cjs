@@ -122,7 +122,7 @@ test('actual browser print pages and both A5 test documents place a scannable we
      return stamp.bottom<=line.top && Math.abs(stamp.x+stamp.width/2-line.x-line.width/2)<1;
     }));
     assert.match(await p.locator('.deposit-total').innerText(),/250\.75/);
-    assert.match(await p.locator('.deposit-paper').innerText(),/Balance left to pay\s+GH₵\s*249\.25/);
+    assert.match(await p.locator('.deposit-paper').innerText(),/Balance left to pay\s+₵\s*249\.25/);
     assert.equal(await p.locator('.deposit-receipt').evaluate(el=>getComputedStyle(el,'::before').backgroundSize),'100% 100%');
    }
    const bounds=await p.evaluate(()=>{const h=document.querySelector('[data-zezms-website-header]'),q=document.querySelector('[data-zezms-website-qr]'),r=q.getBoundingClientRect(),a=h.getBoundingClientRect(),next=h.nextElementSibling?.getBoundingClientRect();return {right:r.right,headerRight:a.right,top:r.top,headerTop:a.top,bottom:r.bottom,nextTop:next?.top,width:r.width,height:r.height};});

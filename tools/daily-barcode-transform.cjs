@@ -34,6 +34,7 @@ function transformDailyBarcodes(html,helper){
  return html.slice(0,end)+'<script data-zezms-daily-barcodes>\n'+helper+'\n</script>'+html.slice(end);
 }
 function withoutWeeklyProfitStockIn(html){
+ html=require('./cedi-symbol-transform.cjs').withoutCediSymbol(html);
  const weeklyLine="    {k:'Weekly Gross Profit', v:profitTiles.weekly.value, c:'green', s:profitTiles.weekly.note},\n";
  if(!html.includes(weeklyLine))return html;
  // Reverse only the Dashboard, Stock In and shared profit helper edits. Legacy

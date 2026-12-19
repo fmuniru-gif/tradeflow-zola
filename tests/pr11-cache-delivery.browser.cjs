@@ -7,6 +7,7 @@ const delivery=require('../tools/build-pr11-delivery.cjs'),{fixtureAsset}=requir
 const root=path.resolve(__dirname,'..'),before='1241e0ea2a02d05d68e976d16f51164ad72c216b',production='f810940762809e89a35f982a8577a9f32dcabf4e';
 const brokenProduction='d2a91205e0c8974ad298b56b3b744a8588d32319';
 const currentProduction='e3e0bf654519f3d9745ec89f3d9dbc394cf53067';
+const weeklyStockIn='f6666e660eff180266064a4133f800ab46b379b1';
 const undertakingPackages='33f1981c7f4908c69153fd744d927e1bcffdf6c1';
 const memo=new Map();
 function committed(ref,name){const key=ref+':'+name;if(!memo.has(key))memo.set(key,execFileSync('git',['show',key],{cwd:root,maxBuffer:32*1024*1024}));return memo.get(key);}
@@ -23,7 +24,7 @@ const server=http.createServer((req,res)=>{
   if(mode==='corrected'&&fault==='stale-shell'&&file==='index.html')return res.end(committed(before,file));
   if(mode==='corrected'&&fault==='missing-main-pages'&&file==='js/main-table-pages.js'){res.writeHead(503);return res.end('synthetic interrupted paging download');}
   if(mode==='corrected'&&fault==='stale-owner-maintenance'&&file==='js/owner-maintenance-v373.js')return res.end(committed(currentProduction,file));
-  res.end(mode==='corrected'?fixtureAsset(file):committed(mode==='undertaking-packages'?undertakingPackages:mode==='current-production'?currentProduction:mode==='broken'?brokenProduction:mode==='before'?before:production,file));
+  res.end(mode==='corrected'?fixtureAsset(file):committed(mode==='weekly-stock-in'?weeklyStockIn:mode==='undertaking-packages'?undertakingPackages:mode==='current-production'?currentProduction:mode==='broken'?brokenProduction:mode==='before'?before:production,file));
 });
 after(async()=>{if(browser)await browser.close();if(server.listening)await new Promise(r=>server.close(r));});
 async function ready(page){await page.waitForFunction(()=>!!window.ZEZMS?.navigationV3101&&!!window.ZEZMS?.managementIntelligence&&!!window.ZEZMS?.stockVelocity,null,{timeout:20000});}
@@ -88,7 +89,7 @@ async function baseline(initial='before'){
   context.on('response',r=>{if(r.request().isNavigationRequest())navigations.push(r.body().then(body=>({url:r.url(),worker:r.fromServiceWorker(),sha:delivery.sha(body)})).catch(()=>({url:r.url(),unavailable:true})));});
   let page=await context.newPage();await page.goto(origin+'/index.html');await ready(page);
   await page.evaluate(async()=>{await navigator.serviceWorker.register('./sw.js?v=20261024-ui-stock-review-r1');await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(Error('synthetic worker startup timeout')),30000))]);});
-  if(initial==='corrected'||initial==='current-production'||initial==='undertaking-packages'){
+  if(initial==='corrected'||initial==='current-production'||initial==='undertaking-packages'||initial==='weekly-stock-in'){
     await page.reload();await ready(page);
     return {context,page,origin,errors,external,navigations};
   }
@@ -334,5 +335,20 @@ test('the prior delivery uses the versioned update link and keeps the weekly KPI
     stockInSearch:Array.from(document.scripts).some(script=>script.textContent.includes('<input id="siProductSearch"'))}));
   assert.deepEqual(features,{weekly:'function',stockInSearch:true});
   assert.deepEqual(await snapshot(f.page),saved);assert.equal(f.errors.length,0,JSON.stringify(f.errors));
+ }finally{await f.context.close();}
+});
+
+test('a cached weekly-profit installation switches to the single cedi symbol and keeps it offline',async()=>{
+ const f=await baseline('weekly-stock-in');try{
+  assert.equal((await workerProof(f.page)).delivery,'20261212-weekly-profit-stock-in-search-r1');
+  assert.equal(await f.page.evaluate(()=>fmt(12345.67)),'GH₵ 12,345.67');
+  const saved=await seed(f,'Main','synthetic-cedi-main','OWNER');mode='corrected';
+  await f.page.goto(f.origin+'/DAILY_BARCODE_UPDATE.html?delivery='+delivery.DELIVERY);
+  await f.page.waitForFunction(()=>document.getElementById('status')?.textContent.includes('The verified TradeFlow update is ready'));
+  assert.equal((await workerProof(f.page,'waiting')).delivery,delivery.DELIVERY);
+  await activateNaturally(f);
+  await f.context.setOffline(true);await f.page.reload();await ready(f.page);
+  assert.equal(await f.page.evaluate(()=>fmt(12345.67)),'₵ 12,345.67');
+  assert.deepEqual(await snapshot(f.page),saved);assert.deepEqual(f.errors,[]);
  }finally{await f.context.close();}
 });
