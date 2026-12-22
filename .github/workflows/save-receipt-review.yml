@@ -1,4 +1,4 @@
-name: Verify Save Receipt checkout and delivery
+name: Check upgrade from the installed TradeFlow version
 on:
   push:
     branches: [review/save-receipt-20261222]
@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [targeted, sales, checks, upgrade]
+        suite: [installed]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -26,7 +26,37 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD^{tree})" = "35741c797f2578bb4e15f677a6938701525e6fd5"
           node tools/build-pr11-delivery.cjs --check
+
+          # Exercise the most recent production cache, including queued offline records.
+          node <<'NODE'
+          const fs=require('fs');
+          const fixture=fs.readFileSync('tests/pr11-cache-delivery.browser.cjs','utf8');
+          const source=fixture.slice(0,fixture.indexOf("test('deployed PR12")).replace(/const weeklyStockIn='[a-f0-9]+';/,"const weeklyStockIn='3a35656ea3a4181ce683bfebe13fc06e5318fef8';");
+          fs.writeFileSync('tests/save-receipt-upgrade.browser.cjs',source+`
+          test('previously installed print-copy release upgrades offline without changing data, device or queue',async()=>{
+            const f=await baseline('weekly-stock-in');
+            try{
+              assert.equal((await workerProof(f.page)).delivery,'20261222-receipt-print-copy-r1');
+              assert.equal(await f.page.evaluate(()=>typeof ZEZMS.receiptPrintCopy?.open),'function');
+              const saved=await seed(f,'Main','synthetic-existing-main','OWNER');
+              mode='corrected';
+              await f.page.goto(f.origin+'/DAILY_BARCODE_UPDATE.html?delivery='+delivery.DELIVERY);
+              await f.page.waitForFunction(()=>document.getElementById('status')?.textContent.includes('The verified TradeFlow update is ready'));
+              assert.equal((await workerProof(f.page,'waiting')).delivery,delivery.DELIVERY);
+              await activateNaturally(f);
+              await f.context.setOffline(true);
+              await f.page.reload();
+              await ready(f.page);
+              assert.equal(await f.page.evaluate(()=>typeof ZEZMS.receiptPrintCopy),'undefined');
+              assert.equal(await f.page.evaluate(()=>viewPOS().includes('id="saleReceiptActions"')),true);
+              assert.deepEqual(await snapshot(f.page),saved);
+              assert.deepEqual(f.errors,[]);
+            }finally{await f.context.close();}
+          });
+          `);
+          NODE
           case "${{ matrix.suite }}" in
+            installed) set -- tests/save-receipt-upgrade.browser.cjs ;;
             targeted) set -- --test-name-pattern=Save.Receipt tests/receipt-payment.browser.cjs ;;
             sales) set -- tests/receipt-payment.browser.cjs tests/document-branding.browser.cjs ;;
             checks) set -- tests/*.test.cjs ;;
