@@ -1,0 +1,42 @@
+name: Print copy and sync isolation checks
+on:
+  push:
+    branches: [review/receipt-print-copy-20261222]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [sales, checks, upgrade]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: abddcdde4a8fcdd0ef933fde520226e7fe8d8e7c
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Test the release on isolated localhost with synthetic records
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{tree})" = "fa3a44816f45aad2579fcabaa4f7367226b5efe7"
+          node tools/build-pr11-delivery.cjs --check
+          case "${{ matrix.suite }}" in
+            sales) set -- tests/receipt-payment.browser.cjs tests/document-branding.browser.cjs ;;
+            checks) set -- tests/*.test.cjs ;;
+            upgrade) set -- tests/pr11-cache-delivery.browser.cjs ;;
+          esac
+          npm install --prefix "$RUNNER_TEMP/test-deps" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund playwright-core@1.56.0
+          command -v pdftotext >/dev/null || (sudo apt-get update -q && sudo apt-get install -y poppler-utils)
+          mkdir "$RUNNER_TEMP/isolated"
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs env -i PATH="$3" HOME="$4/isolated" LANG=C.UTF-8 CHROME_PATH=/usr/bin/google-chrome PLAYWRIGHT_CORE_PATH="$4/test-deps/node_modules/playwright-core" node --test --test-reporter=tap --test-concurrency=3 "${@:5}"
+          ' bash "$(id -u)" "$(id -g)" "$PATH" "$RUNNER_TEMP" "$@"
+          git diff --exit-code
