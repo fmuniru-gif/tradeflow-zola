@@ -1,73 +1,24 @@
-name: Check upgrade from the installed TradeFlow version
+name: Verify published TradeFlow Save Receipt release
 on:
   push:
     branches: [review/save-receipt-20261222]
 permissions:
   contents: read
 jobs:
-  verify:
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [installed]
+  audit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 9ff10a65a5f85090bc4ab0bfd53df8f43e8a96c5
-          fetch-depth: 0
+          ref: 364cdd22365c7193306e138e8c1e23376bdb2714
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22
-      - name: Test the release on isolated localhost with synthetic records
+      - name: Check the public TradeFlow release against Git
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD^{tree})" = "35741c797f2578bb4e15f677a6938701525e6fd5"
-          node tools/build-pr11-delivery.cjs --check
-
-          # Exercise the most recent production cache, including queued offline records.
-          node <<'NODE'
-          const fs=require('fs');
-          const fixture=fs.readFileSync('tests/pr11-cache-delivery.browser.cjs','utf8');
-          const source=fixture.slice(0,fixture.indexOf("test('deployed PR12")).replace(/const weeklyStockIn='[a-f0-9]+';/,"const weeklyStockIn='3a35656ea3a4181ce683bfebe13fc06e5318fef8';");
-          fs.writeFileSync('tests/save-receipt-upgrade.browser.cjs',source+`
-          test('previously installed print-copy release upgrades offline without changing data, device or queue',async()=>{
-            const f=await baseline('weekly-stock-in');
-            try{
-              assert.equal((await workerProof(f.page)).delivery,'20261222-receipt-print-copy-r1');
-              assert.equal(await f.page.evaluate(()=>typeof ZEZMS.receiptPrintCopy?.open),'function');
-              const saved=await seed(f,'Main','synthetic-existing-main','OWNER');
-              mode='corrected';
-              await f.page.goto(f.origin+'/DAILY_BARCODE_UPDATE.html?delivery='+delivery.DELIVERY);
-              await f.page.waitForFunction(()=>document.getElementById('status')?.textContent.includes('The verified TradeFlow update is ready'));
-              assert.equal((await workerProof(f.page,'waiting')).delivery,delivery.DELIVERY);
-              await activateNaturally(f);
-              await f.context.setOffline(true);
-              await f.page.reload();
-              await ready(f.page);
-              assert.equal(await f.page.evaluate(()=>typeof ZEZMS.receiptPrintCopy),'undefined');
-              assert.equal(await f.page.evaluate(()=>viewPOS().includes('id="saleReceiptActions"')),true);
-              assert.deepEqual(await snapshot(f.page),saved);
-              assert.deepEqual(f.errors,[]);
-            }finally{await f.context.close();}
-          });
-          `);
-          NODE
-          case "${{ matrix.suite }}" in
-            installed) set -- tests/save-receipt-upgrade.browser.cjs ;;
-            targeted) set -- --test-name-pattern=Save.Receipt tests/receipt-payment.browser.cjs ;;
-            sales) set -- tests/receipt-payment.browser.cjs tests/document-branding.browser.cjs ;;
-            checks) set -- tests/*.test.cjs ;;
-            upgrade) set -- tests/pr11-cache-delivery.browser.cjs ;;
-          esac
-          npm install --prefix "$RUNNER_TEMP/test-deps" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund playwright-core@1.56.0
-          command -v pdftotext >/dev/null || (sudo apt-get update -q && sudo apt-get install -y poppler-utils)
-          mkdir "$RUNNER_TEMP/isolated"
-          sudo unshare --net -- bash -c '
-            set -euo pipefail
-            ip link set lo up
-            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs env -i PATH="$3" HOME="$4/isolated" LANG=C.UTF-8 CHROME_PATH=/usr/bin/google-chrome PLAYWRIGHT_CORE_PATH="$4/test-deps/node_modules/playwright-core" node --test --test-reporter=tap --test-concurrency=3 "${@:5}"
-          ' bash "$(id -u)" "$(id -g)" "$PATH" "$RUNNER_TEMP" "$@"
-          git diff --exit-code
+          app=https://fmuniru-gif.github.io/tradeflow-zola/
+          for asset in sw.js index.html manifest.json DAILY_BARCODE_UPDATE.html; do
+            curl --fail --silent --show-error --max-time 45 --retry 2 "$app$asset?delivery=20261222-save-receipt-r1" | cmp "$asset" -
+          done
+          node tools/verify-delivery-http.cjs --base "$app" --ref HEAD
