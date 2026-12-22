@@ -675,3 +675,133 @@ test('native paired context may omit repeated scope fields, while changed scope 
  const cloud=backend();cloud.mode.sparseContext=true;const f=await fixture(cloud,'SHOP');try{await f.page.evaluate(()=>ZEZMS.receiptPayments.open('SR-SYNTHETIC'));await f.page.waitForSelector('#receiptPaymentWallet');await accept(f.page,await prepare(f.page));assert.equal((await snapshot(f.page)).debtor.balance,1050);assert.equal(cloud.rows.length,1);}finally{await f.context.close();}
  for(const contextOverride of [{owner_id:'OTHER'},{business_id:'OTHER'},{branch_id:'OTHER'},{device_id:'OTHER'}]){const cloud=backend();cloud.mode.contextOverride=contextOverride;const f=await fixture(cloud,'SHOP');try{await f.page.evaluate(()=>ZEZMS.receiptPayments.open('SR-SYNTHETIC'));await f.page.waitForFunction(()=>document.getElementById('receiptPaymentStatus').textContent.includes('identity changed'));const v=await snapshot(f.page);assert.equal(v.receipt.balance,950);assert.equal(v.debtor.balance,2000);assert.equal(v.log.length,0);assert.equal(v.outbox.length,0);assert.equal(cloud.rows.length,0);}finally{await f.context.close();}}
 });
+
+async function salesRegister(page) {
+  await page.evaluate(() => {
+    currentView = 'receipts';
+    document.getElementById('viewRoot').innerHTML = viewReceipts();
+  });
+}
+
+async function copyState(page) {
+  return page.evaluate(() => ({
+    database:JSON.stringify(DB), durable:localStorage.getItem(DB_KEY),
+    outbox:ZEZMS.cloudSync.getOutbox(), failed:ZEZMS.cloudSync.getFailedOperations(),
+    cursor:ZEZMS.cloudSync.getState().cursor, journal:ZEZMS.syncDurability.pending()
+  }));
+}
+
+test('print copy on Main sends just the edited prices to the bridge, then normal Reprint still uses the original',async()=>{
+  const cloud = backend(), {page,context} = await fixture(cloud);
+  try {
+    await page.evaluate(() => {
+      const bridge = 'http://127.0.0.1:43127', original = window.fetch;
+      localStorage.setItem(ZEZPrint.storageKey, JSON.stringify({bridgeUrl:bridge,token:'synthetic-test-token',mode:'local-bridge'}));
+      window.jobs = [];
+      window.fetch = async (url, options) => {
+        if (!String(url).startsWith(bridge+'/')) return original(url,options);
+        const path = new URL(url).pathname;
+        if (path === '/print') {
+          const {html,documentId,page,jobId} = JSON.parse(options.body);
+          const dom = new DOMParser().parseFromString(html, 'text/html');
+          jobs.push({documentId,page,text:dom.body.textContent,price:dom.querySelector('tbody td:nth-child(3)').textContent,
+            selfContained:!/<script|https?:\/\//i.test(html) && html.includes('data-zezms-website-qr src="data:image/png;base64,')});
+          return Response.json({jobId});
+        }
+        if (path.startsWith('/job/')) return Response.json({status:'printed'});
+        throw Error('Unexpected print endpoint');
+      };
+    });
+    await salesRegister(page);
+    const before = await copyState(page);
+    const action = page.locator('[data-print-copy]'), price = page.locator('#receiptPrintCopy input');
+    await action.click();
+    assert.equal(await price.inputValue(),'950.00');
+    await price.fill('1125.35');
+    await page.getByRole('button',{name:'Cancel', exact:true}).click();
+    assert.deepEqual(await copyState(page),before);
+    await action.click();
+    assert.equal(await price.inputValue(),'950.00');
+    await price.fill('-1');
+    assert.ok(await page.locator('[data-copy-print]').isDisabled());
+    await price.fill('1125.35');
+    assert.match(await page.locator('[data-copy-total]').textContent(),/1,125\.35/);
+    await page.locator('[data-copy-print]').click();
+    await page.waitForFunction(()=>jobs.length===1);
+    const job=await page.evaluate(()=>jobs[0]);
+    assert.equal(job.price,'1,125.35');
+    assert.equal(job.documentId,'COPY-R-SYNTHETIC');
+    assert.deepEqual(job.page,{size:'A5',orientation:'portrait'});
+    assert.ok(job.selfContained);
+    assert.match(job.text,/EDITED RECEIPT COPY/);
+    assert.match(job.text,/Not proof of payment/);
+    assert.doesNotMatch(job.text,/APPROVED|Amount Paid|Balance Owed|950\.00/);
+    assert.deepEqual(await copyState(page),before);
+    assert.equal(cloud.calls.length,0);
+    await page.locator('button[onclick^="printStoredReceipt("]').click();
+    await page.waitForFunction(()=>jobs.length===2);
+    const normal=await page.evaluate(()=>jobs[1].text);
+    assert.match(normal,/950\.00/);
+    assert.match(normal,/APPROVED/);
+    assert.doesNotMatch(normal,/1,125\.35|EDITED RECEIPT COPY/);
+  } finally { await context.close(); }
+});
+
+test('print copy on a phone supports multiple lines and quick sales, and rejects expired or missing access',async()=>{
+  const cloud = backend(), {page,context} = await fixture(cloud,'CAMON','MANAGER');
+  try {
+    await page.setViewportSize({width:360,height:780});
+    await page.evaluate(()=>{
+      window.open=()=>({document:{open(){},write(html){window.copyOutput=new DOMParser().parseFromString(html,'text/html').body.textContent;},close(){}}});
+      const quick={id:'QSALE-TEST',date:'2026-11-16T12:00:00Z',type:'SALE_OUT',subtype:'QUICK',status:'ACTIVE',amount:950,
+        details:{lines:[{product:'Kettle',qty:2,price:455,disc:10,amount:900},{product:'Fan',qty:1,price:50,disc:0,amount:50}]}};
+      DB.inventoryTxns.push(quick,{...quick,id:'QSALE-VOID',status:'UNDONE'});
+    });
+    await salesRegister(page);
+    const before=await copyState(page);
+    assert.equal(await page.locator('[data-print-copy="QSALE-VOID"]').count(),0);
+    await page.locator('[data-print-copy="QSALE-TEST"]').click();
+    const price=page.locator('#receiptPrintCopy input').first();
+    assert.ok(await page.locator('#receiptPrintCopy').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await price.fill('505.26');
+    await page.locator('[data-copy-reset]').click();
+    assert.equal(await price.inputValue(),'455.00');
+    await price.fill('505.26');
+    await page.locator('[data-copy-print]').click();
+    const output=await page.evaluate(()=>window.copyOutput);
+    assert.match(output,/1,050\.52/);
+    assert.match(output,/Kettle/);
+    assert.match(output,/Fan/);
+    assert.deepEqual(await copyState(page),before);
+    await page.locator('[data-print-copy="R-SYNTHETIC"]').click();
+    await price.fill('330');
+    await page.evaluate(()=>{window.__paymentRole='CASHIER';});
+    await page.locator('[data-copy-print]').click();
+    assert.equal(await page.evaluate(()=>window.copyOutput),output);
+    await salesRegister(page);
+    assert.equal(await page.locator('[data-print-copy]').count(),0);
+    assert.equal(cloud.calls.length,0);
+  } finally { await context.close(); }
+});
+
+test('print copy allows an incoming payment, discards stale edits and sends no operation back',async()=>{
+  const cloud=backend(), main=await fixture(cloud), camon=await fixture(cloud,'CAMON');
+  try {
+    await camon.page.evaluate(()=>ZEZMS.cloudSync._test.configureReceiptPaymentTest('CAMON',true,{state:{liveSyncEnabled:true,liveSyncDesired:true}}));
+    await salesRegister(camon.page);
+    await camon.page.locator('[data-print-copy]').click();
+    await camon.page.locator('#receiptPrintCopy input').fill('1275');
+    await camon.page.evaluate(()=>{window.open=()=>{window.unexpectedPrint=true;return null;};});
+    const result=await accept(main.page,await prepare(main.page));
+    assert.ok(!result.pending);
+    await camon.page.evaluate(()=>ZEZMS.cloudSync.pullNow(false));
+    const synced=await snapshot(camon.page);
+    assert.equal(synced.receipt.amountPaid,950);
+    if (await camon.page.locator('[data-copy-print]').count()) await camon.page.locator('[data-copy-print]').click();
+    assert.equal(await camon.page.evaluate(()=>!!window.unexpectedPrint),false);
+    assert.deepEqual(await snapshot(camon.page),synced);
+    assert.deepEqual(synced.outbox,[]);
+    assert.equal(cloud.rows.length,1);
+    assert.equal(cloud.calls.length,1);
+  } finally { await main.context.close(); await camon.context.close(); }
+});
