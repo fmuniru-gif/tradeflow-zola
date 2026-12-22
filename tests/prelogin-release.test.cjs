@@ -72,6 +72,7 @@ test('unrelated embedded business and protocol modules remain unchanged',()=>{
     'js/supabase-js-2.112.1.js','vendor/supabase-js-2.112.1.LICENSE','tools/cloud-sdk-transform.cjs','CLOUD_SYNC_LIBRARY_UPDATE.html','tests/cloud-sdk.test.cjs','tests/cloud-sdk.browser.cjs','docs/verified-cloud-sdk.md','.github/workflows/cloud-sdk-review.yml',
     'js/device-sign-in.js','tools/device-sign-in-transform.cjs','DEVICE_SIGN_IN_UPDATE.html','tests/device-sign-in.test.cjs','tests/device-sign-in.browser.cjs','docs/device-sign-in.md','.github/workflows/device-sign-in-review.yml',
     'tools/receipt-print-copy-transform.cjs','js/receipt-print-copy.js','tests/receipt-print-copy.test.cjs',
+    'tools/save-receipt-transform.cjs','tests/save-receipt.test.cjs',
     'tools/cedi-symbol-transform.cjs','tests/cedi-symbol.test.cjs',
     'js/daily-profit-barcodes.js','tools/daily-barcode-transform.cjs','DAILY_BARCODE_UPDATE.html','vendor/zxing-browser-0.1.5.min.js','vendor/zxing-browser-0.1.5.LICENSE','vendor/zxing-library.LICENSE','tests/fixtures/ean13-5901234123457.png','tests/daily-barcodes.test.cjs','tests/daily-barcodes.browser.cjs','.github/workflows/daily-barcodes-review.yml','docs/daily-profit-barcodes.md',
     'js/tv-trade-ins.js','tools/tv-trade-in-transform.cjs','TV_TRADE_IN_UPDATE.html','tests/tv-trade-ins.test.cjs','tests/tv-trade-ins.browser.cjs','docs/tv-trade-ins.md','.github/workflows/tv-trade-in-review.yml',
