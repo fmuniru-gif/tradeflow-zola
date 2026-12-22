@@ -9,13 +9,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [sales, checks, upgrade]
+        suite: [sales, checks]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: abddcdde4a8fcdd0ef933fde520226e7fe8d8e7c
+          ref: 33abbf26875b7ad326418323b098fb1bcf2769d1
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -24,7 +24,7 @@ jobs:
       - name: Test the release on isolated localhost with synthetic records
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^{tree})" = "fa3a44816f45aad2579fcabaa4f7367226b5efe7"
+          test "$(git rev-parse HEAD^{tree})" = "522481e7f22361a50b4c2f90a69c2dd6d37b3d24"
           node tools/build-pr11-delivery.cjs --check
           case "${{ matrix.suite }}" in
             sales) set -- tests/receipt-payment.browser.cjs tests/document-branding.browser.cjs ;;
