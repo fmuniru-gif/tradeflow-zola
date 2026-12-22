@@ -64,7 +64,7 @@ function transformCediSymbol(html, changes, modules) {
 // For the earlier byte-for-byte regression proofs, require the entire result
 // to match the display-only transformation of the previous release first.
 function withoutCediSymbol(html) {
-  html = require('./receipt-print-copy-transform.cjs').withoutPrintCopy(html);
+  html = require('./save-receipt-transform.cjs').withoutSaveReceipt(html);
   if (!html.includes('data-zezms-cedi-module=')) return html;
   const delivery = require('./build-pr11-delivery.cjs');
   const previous = require('node:child_process').execFileSync('git',

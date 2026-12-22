@@ -29,8 +29,8 @@ const {transformCamonKpi}=require('./camon-kpi-transform.cjs');
 const {transformSyncDurability}=require('./sync-durability-transform.cjs');
 const {reports:cediReports,edits:cediEdits,transformCediSymbol}=require('./cedi-symbol-transform.cjs');
 const root=path.resolve(__dirname,'..');
-const {edits:printCopyEdits,transformPrintCopy}=require('./receipt-print-copy-transform.cjs');
-const DELIVERY='20261222-receipt-print-copy-r1';
+const {edits:saveReceiptEdits,transformSaveReceipt}=require('./save-receipt-transform.cjs');
+const DELIVERY='20261222-save-receipt-r1';
 const assetMemo=new Map();
 const coupledModules=Object.fromEntries(['management-intelligence-v380.js','stock-velocity-v390.js','remaining-tabs-presentation.js','main-table-pages.js','owner-maintenance-v373.js','bootstrap-startup-guard.js','auto-month-rollover-bootstrap-guard.js','pdf-export.js','invoice-waybill.js','print-readiness-v3120.js','direct-print-bridge-v3121.js','document-branding.js','print-website-qr.js','receipt-payment-core.js','receipt-payments.js','sync-resilience.js','desktop-presentation.js','commercial-foundation.js','device-cards.js','idle-session.js','tv-trade-ins.js','daily-profit-barcodes.js','device-sign-in.js','supabase-js-2.112.1.js','staff-directory-review-core.js','staff-directory-review-runtime.js','camon17p-kpi-review-r70w.js','paired-directory-review-core.js','paired-directory-review-runtime.js','sync-durability.js','sync-durability-runtime.js','dbservice.js','stock-corrections-v3150.js','deposits.js','deposit-checkout.js','bnpl-undertaking.js','institutional-undertaking.js',...cediReports].map(file=>[file,assetBytes('js/'+file).toString('base64')]));
 const oldConstants='  const PATCH_CACHE="zezms-ui-stock-review-patched-v1";\n  const PATCH_KEY=new Request(location.origin+location.pathname+\'?__zezms_r67i_patched=\'+RELEASE);';
@@ -162,9 +162,9 @@ const versions=`    // PR11_DELIVERY_URLS_BEGIN
     const cediModules=Object.fromEntries(${JSON.stringify(cediReports)}.map(name=>[name,safeInline(decodeBase64(DELIVERY_MODULES[name]))]));
     output=(${transformCediSymbol.toString().replace(/<\/script/gi,'<\\/script')})(output,${JSON.stringify(cediEdits())},cediModules);
     // CEDI_SYMBOL_DELIVERY_END
-    // PRINT_COPY_DELIVERY_BEGIN
-    output=(${transformPrintCopy.toString()})(output,${JSON.stringify(printCopyEdits(assetBytes('js/receipt-print-copy.js').toString('utf8'))).replace(/<\/script/gi,'<\\/script')});
-    // PRINT_COPY_DELIVERY_END
+    // SAVE_RECEIPT_DELIVERY_BEGIN
+    output=(${transformSaveReceipt.toString()})(output,${JSON.stringify(saveReceiptEdits()).replace(/<\/script/gi,'<\\/script')});
+    // SAVE_RECEIPT_DELIVERY_END
     output=output.replace('</head>','<meta name="zezms-delivery" content="'+DELIVERY+'"></head>');
     // PR11_DELIVERY_URLS_END
 `;
@@ -206,7 +206,7 @@ function assembledShell(shell,options={}){
   shell=normalized(shell);
   const first=shell.indexOf('<script>')+8,last=shell.lastIndexOf('</script>');
   let script=shell.slice(first,last);
-  if(Object.keys(options).some(key=>key.startsWith('without')&&options[key]))script=script.replace(/    \/\/ PRINT_COPY_DELIVERY_BEGIN[\s\S]*?    \/\/ PRINT_COPY_DELIVERY_END\n/,'');
+  if(Object.keys(options).some(key=>key.startsWith('without')&&options[key]))script=script.replace(/    \/\/ SAVE_RECEIPT_DELIVERY_BEGIN[\s\S]*?    \/\/ SAVE_RECEIPT_DELIVERY_END\n/,'');
   if(Object.keys(options).some(key=>key.startsWith('without')&&options[key]))script=script.replace(/    \/\/ CEDI_SYMBOL_DELIVERY_BEGIN[\s\S]*?    \/\/ CEDI_SYMBOL_DELIVERY_END\n/,'');
   if(Object.keys(options).some(key=>key.startsWith('without')&&options[key]))script=script.replace(/    \/\/ BNPL_UNDERTAKING_DELIVERY_BEGIN[\s\S]*?    \/\/ BNPL_UNDERTAKING_DELIVERY_END\n/,'');
   if(Object.keys(options).some(key=>key.startsWith('without')&&options[key]))script=script.replace(/    \/\/ DEPOSIT_CHECKOUT_DELIVERY_BEGIN[\s\S]*?    \/\/ DEPOSIT_CHECKOUT_DELIVERY_END\n/,'');
