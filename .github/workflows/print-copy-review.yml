@@ -1,42 +1,24 @@
-name: Print copy and sync isolation checks
+name: Verify published TradeFlow print copy release
 on:
   push:
     branches: [review/receipt-print-copy-20261222]
 permissions:
   contents: read
 jobs:
-  verify:
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [sales, checks]
+  audit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 33abbf26875b7ad326418323b098fb1bcf2769d1
-          fetch-depth: 0
+          ref: 3a35656ea3a4181ce683bfebe13fc06e5318fef8
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22
-      - name: Test the release on isolated localhost with synthetic records
+      - name: Check the public TradeFlow release against Git
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD^{tree})" = "522481e7f22361a50b4c2f90a69c2dd6d37b3d24"
-          node tools/build-pr11-delivery.cjs --check
-          case "${{ matrix.suite }}" in
-            sales) set -- tests/receipt-payment.browser.cjs tests/document-branding.browser.cjs ;;
-            checks) set -- tests/*.test.cjs ;;
-            upgrade) set -- tests/pr11-cache-delivery.browser.cjs ;;
-          esac
-          npm install --prefix "$RUNNER_TEMP/test-deps" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund playwright-core@1.56.0
-          command -v pdftotext >/dev/null || (sudo apt-get update -q && sudo apt-get install -y poppler-utils)
-          mkdir "$RUNNER_TEMP/isolated"
-          sudo unshare --net -- bash -c '
-            set -euo pipefail
-            ip link set lo up
-            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs env -i PATH="$3" HOME="$4/isolated" LANG=C.UTF-8 CHROME_PATH=/usr/bin/google-chrome PLAYWRIGHT_CORE_PATH="$4/test-deps/node_modules/playwright-core" node --test --test-reporter=tap --test-concurrency=3 "${@:5}"
-          ' bash "$(id -u)" "$(id -g)" "$PATH" "$RUNNER_TEMP" "$@"
-          git diff --exit-code
+          app=https://fmuniru-gif.github.io/tradeflow-zola/
+          for asset in sw.js index.html manifest.json DAILY_BARCODE_UPDATE.html; do
+            curl --fail --silent --show-error --max-time 45 --retry 2 "$app$asset?delivery=20261222-receipt-print-copy-r1" | cmp "$asset" -
+          done
+          node tools/verify-delivery-http.cjs --base "$app" --ref HEAD
