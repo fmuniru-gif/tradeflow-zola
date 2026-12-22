@@ -704,8 +704,12 @@ test('print copy on Main sends just the edited prices to the bridge, then normal
         if (path === '/print') {
           const {html,documentId,page,jobId} = JSON.parse(options.body);
           const dom = new DOMParser().parseFromString(html, 'text/html');
-          jobs.push({documentId,page,text:dom.body.textContent,price:dom.querySelector('tbody td:nth-child(3)').textContent,
-            selfContained:!/<script|https?:\/\//i.test(html) && html.includes('data-zezms-website-qr src="data:image/png;base64,')});
+          // Serializing a template adds empty values to boolean-style data attributes.
+          // Check the parsed image bytes, independent of attribute order and spelling.
+          const qr = dom.querySelector('img[data-zezms-website-qr]')?.getAttribute('src');
+          const logo = dom.querySelector('img[data-zezms-approved-logo]')?.getAttribute('src');
+          jobs.push({documentId,page,qr,embeddedLogo:logo?.startsWith('data:image/jpeg;base64,'),text:dom.body.textContent,price:dom.querySelector('tbody td:nth-child(3)').textContent,
+            selfContained:!/<script|https?:\/\//i.test(html)});
           return Response.json({jobId});
         }
         if (path.startsWith('/job/')) return Response.json({status:'printed'});
@@ -733,6 +737,16 @@ test('print copy on Main sends just the edited prices to the bridge, then normal
     assert.equal(job.documentId,'COPY-R-SYNTHETIC');
     assert.deepEqual(job.page,{size:'A5',orientation:'portrait'});
     assert.ok(job.selfContained);
+    assert.ok(job.embeddedLogo);
+    const approvedQR = d.assetBytes('js/print-website-qr.js').toString().match(/const qrImage = '([^']+)'/)[1];
+    assert.equal(job.qr,approvedQR);
+    const dimensions = await page.evaluate(async src => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      return [image.naturalWidth,image.naturalHeight];
+    },job.qr);
+    assert.deepEqual(dimensions,[296,296]);
     assert.match(job.text,/EDITED RECEIPT COPY/);
     assert.match(job.text,/Not proof of payment/);
     assert.doesNotMatch(job.text,/APPROVED|Amount Paid|Balance Owed|950\.00/);
