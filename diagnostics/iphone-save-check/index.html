@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<title>TradeFlow · Save check</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0c1628;color:#eff6ff;font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:35rem;margin:auto;padding:1.3rem 1rem}
+header{display:flex;justify-content:space-between;align-items:center;color:#81ecdc;font-weight:700}
+header span{border:1px solid #42686f;border-radius:1rem;font-size:.82rem;padding:.2rem .75rem}
+h1{font-size:1.55rem;letter-spacing:-.025em;margin:1rem 0 .35rem}
+p{margin:0 0 .8rem;color:#c9d8ea}
+button,textarea{display:block;width:100%;border-radius:.8rem;font:inherit}
+button{background:#54e2cb;color:#052d38;padding:.78rem;border:0;font-weight:700;cursor:pointer}
+button:focus-visible,textarea:focus{outline:3px solid #fcd67d;outline-offset:2px}
+textarea{resize:vertical;min-height:8rem;background:#15243c;border:1px solid #405373;color:#f2f7ff;padding:.85rem;margin-top:.45rem;font-variant-numeric:tabular-nums}
+#status{color:#81ecdc;font-size:.9rem;margin:.55rem 0}
+label{font-weight:600;display:block;margin-top:.75rem}
+footer{color:#b3c6de;font-size:.9rem;margin-top:.85rem}
+</style>
+</head>
+<body>
+<main>
+<header>TradeFlow <span>Read only</span></header>
+<h1>Interrupted save check</h1>
+<p>This page checks this browser only. It leaves your records and pairing untouched. Nothing in the report is sent automatically.</p>
+<button type="button" id="copy">Copy report</button>
+<div id="status" role="status"></div>
+<label for="report">Save report</label>
+<textarea id="report" readonly spellcheck="false" autocomplete="off" autocorrect="off" aria-label="Save report">Checking local storage…</textarea>
+<footer>Keep your Safari data until the save has been reviewed. Share only this report. It omits staff names, customer details, passwords and operation IDs.</footer>
+</main>
+<script>
+(() => {
+  'use strict';
+  // Single-file diagnostic. Only copy the pure readers from js/sync-durability.js.
+  // Loading the app module itself would start recovery and modify the evidence.
+  const DB = 'tradeflow_v321_zola', JOURNAL = 'zezms_sync_durable_commit_v1';
+  const STATE = 'zezms_cloud_sync_m4_state', QUEUE = 'zezms_cloud_sync_m4_queue';
+  const APPLIED = 'zezms_cloud_sync_m4_applied_v2', FAILED = 'zezms_cloud_sync_m4_failed_v2';
+  const KEYS = [STATE, QUEUE, APPLIED, FAILED];
+  // Two independent 32-bit accumulators, used only for accidental-change
+  // detection of exact raw strings. This is not an authentication primitive.
+  function digest(raw) {
+    if (raw === null) return 'ABSENT';
+    let a=2166136261,b=0x9e3779b9;
+    for(let i=0;i<raw.length;i++){const c=raw.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b^c,2246822519);}
+    return raw.length+':'+(a>>>0).toString(16)+':'+(b>>>0).toString(16);
+  }
+  function fail(message) { throw Error('ZEZMS_SYNC_DURABILITY_REVIEW_REQUIRED: '+message); }
+  function binding(raw) {
+    const s=JSON.parse(raw || 'null');
+    if(!s || !s.deviceId) fail('device identity is unavailable.');
+    return JSON.stringify(['deviceId','syncOwnerId','businessId','branchId','deviceAccessMode'].map(k=>String(s[k]||'')));
+  }
+  function validate(j){
+    if(!j || typeof j.checksum!=='string')fail('the interrupted-save journal has no integrity proof.');
+    const proof=Object.assign({},j);delete proof.checksum;
+    if(digest(JSON.stringify(proof))!==j.checksum)fail('the interrupted-save journal checksum differs.');
+    if(!j || j.version!==1 || !['receive','local-save'].includes(j.kind) || !j.beforeDB || !j.afterDB
+      || typeof j.binding!=='string' || !j.before || !j.after
+      || Object.keys(j.before).sort().join('|')!==KEYS.slice().sort().join('|')
+      || Object.keys(j.after).sort().join('|')!==KEYS.slice().sort().join('|'))fail('the interrupted-save journal is invalid.');
+    for(const key of KEYS){if(typeof j.before[key]!=='string'||typeof j.after[key]!=='string')fail('journal metadata is invalid.');JSON.parse(j.after[key]);}
+    if(binding(j.after[STATE])!==j.binding)fail('journal device binding differs.');
+    if(!Array.isArray(JSON.parse(j.after[QUEUE])) || !Array.isArray(JSON.parse(j.after[FAILED])))fail('journal lists are invalid.');
+    const a=JSON.parse(j.after[APPLIED]);if(!a || typeof a!=='object' || Array.isArray(a))fail('journal register is invalid.');
+  }
+
+  const LEGACY = 'zezms_cloud_sync_m4_apply_journal_v2';
+  const STAGE = 'zezms_m5a4_safe_bootstrap_stage_v1';
+  const tracked = [DB, JOURNAL, LEGACY, STAGE, ...KEYS];
+  const title = 'TradeFlow save check v2';
+  const present = raw => raw === null ? 'absent' : 'present';
+  const parse = raw => { try { return JSON.parse(raw); } catch (_) { return null; } };
+  const object = v => v && typeof v === 'object' && !Array.isArray(v);
+  const count = v => Array.isArray(v) ? v.length : '?';
+  const cursor = v => object(v) && Number.isSafeInteger(v.cursor) && v.cursor >= 0 ? v.cursor : '?';
+  const entries = v => object(v) ? Object.keys(v).length : '?';
+  const match = (before, after) => before ? (after ? 'both' : 'before') : (after ? 'after' : 'neither');
+
+  function missingFrom(current, intended) {
+    const valid = list => Array.isArray(list) && list.every(op => op && typeof op.opId === 'string' && op.opId);
+    if (!valid(current) || !valid(intended)) return '?';
+    const ids = new Set(current.map(op => op.opId));
+    return intended.filter(op => !ids.has(op.opId)).length;
+  }
+
+  // Compare only field groups. Never put property names or stored values into the report.
+  function stateChanges(current, next) {
+    if (!object(current) || !object(next)) return 'unreadable';
+    const groups = new Set();
+    for (const k of new Set([...Object.keys(current), ...Object.keys(next)])) {
+      if (JSON.stringify(current[k]) === JSON.stringify(next[k])) continue;
+      if (['cursor','deviceSeq','cloudHeadSeq','pending'].includes(k)) groups.add('progress');
+      else if (['status','lastError','lastPushAt','lastPullAt','lastRemoteAt','lastIntegrityCheckAt'].includes(k)) groups.add('status/time');
+      else if (['deviceId','syncOwnerId','businessId','branchId','deviceAccessMode','deviceAccessStatus','pairingId'].includes(k)) groups.add('identity/access');
+      else groups.add('other');
+    }
+    return [...groups].join(', ') || 'encoding only';
+  }
+
+  function inspect(s) {
+    const raw = s[JOURNAL], legacy = parse(s[LEGACY]);
+    const current = parse(s[STATE]), queue = parse(s[QUEUE]), failed = parse(s[FAILED]);
+    const lines = [title, 'Save journal: ' + present(raw) + ' | Older: ' + present(s[LEGACY]),
+      'Database: ' + present(s[DB]) + ' | Setup: ' + present(s[STAGE])];
+    if (s[LEGACY] !== null) {
+      lines.push('Older proof: ' + (!object(legacy) ? 'unreadable' :
+        legacy.afterHash && legacy.beforeHash ? 'before + after' : 'incomplete'));
+    }
+    if (raw === null) {
+      lines.push('Outbox: ' + count(queue) + ' | Failed: ' + count(failed));
+      return lines.concat(s[LEGACY] !== null ? 'Review older save separately.' : 'No journal found in this tab.');
+    }
+    const j = parse(raw);
+    try { validate(j); } catch (_) {
+      return lines.concat('Outbox: ' + count(queue) + ' | Failed: ' + count(failed),
+        'Hold: ' + (!object(j) ? 'unreadable journal' : 'journal validation failed'));
+    }
+    let identity = 'unavailable';
+    try { identity = binding(s[STATE]) === j.binding ? 'matches' : 'differs'; } catch (_) {}
+    const db = digest(s[DB]);
+    const decision = match(db === j.beforeDB, db === j.afterDB);
+    const marks = KEYS.map(k => match(digest(s[k]) === j.before[k], s[k] === j.after[k]));
+    const next = parse(j.after[STATE]), planned = parse(j.after[QUEUE]);
+    lines.push('Journal: valid | ' + (j.kind === 'receive' ? 'incoming sync' : 'local save'),
+      'Device binding: ' + identity, 'Database match: ' + decision,
+      'State: ' + marks[0] + ' | Outbox: ' + marks[1],
+      'Applied: ' + marks[2] + ' | Failed: ' + marks[3]);
+    if (typeof j.at === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(j.at) && Number.isFinite(Date.parse(j.at))) {
+      lines.push('Save time (UTC): ' + new Date(j.at).toISOString().slice(0,19).replace('T',' '));
+    }
+    if (marks[0] === 'neither') lines.push('State vs intended: ' + stateChanges(current, next));
+    lines.push('Current → intended',
+      'Outbox: ' + count(queue) + ' → ' + count(planned) + ' | Failed: ' + count(failed) + ' → ' + count(parse(j.after[FAILED])),
+      'Outbox IDs only in plan: ' + missingFrom(queue, planned),
+      'Outbox IDs only on device: ' + missingFrom(planned, queue),
+      'Cursor: ' + cursor(current) + ' → ' + cursor(next),
+      'Applied: ' + entries(parse(s[APPLIED])) + ' → ' + entries(parse(j.after[APPLIED])));
+    // Estimate the extra string units for the normal ordered metadata writes.
+    // No quota assumptions, storage probes or writes. Keep the journal throughout.
+    let growth = 0, peak = 0;
+    for (const k of KEYS) {
+      growth += j.after[k].length - (s[k] === null ? -k.length : s[k].length);
+      peak = Math.max(peak, growth);
+    }
+    lines.push('Journal / peak extra (string units): ' + (JOURNAL.length + raw.length) + ' / ' + peak);
+
+    // Mirror the decision predicates only. The app also requires successful writes and read-back.
+    let result;
+    if (identity !== 'matches') result = 'hold for device check';
+    else if (decision === 'before') result = marks.every(v => v === 'before' || v === 'both')
+      ? 'matches prior state' : 'hold for changed metadata';
+    else if (decision === 'neither') result = 'hold for database mismatch';
+    else if (marks.includes('neither')) result = 'hold for changed metadata';
+    else result = 'matches saved state and allowed metadata';
+    lines.push('Save check: ' + result);
+    if (s[LEGACY] !== null || s[STAGE] !== null) lines.push('Separate setup or older journal check required.');
+    return lines;
+  }
+
+  function readReport() {
+    try {
+      const storage = window.localStorage;
+      const snapshot = Object.fromEntries(tracked.map(key => [key, storage.getItem(key)]));
+      const lines = inspect(snapshot);
+      if (tracked.some(key => storage.getItem(key) !== snapshot[key])) {
+        return [title, 'Storage changed. Refresh this check tab once.'].join('\n');
+      }
+      return lines.join('\n');
+    } catch (_) { return title + '\nUnable to complete the local check in this tab.'; }
+  }
+  const report = document.getElementById('report'), status = document.getElementById('status');
+  report.value = readReport();
+  report.rows = report.value.split('\n').length + 3;
+  document.getElementById('copy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(report.value);
+      status.textContent = 'Report copied. Paste it into the chat.';
+    } catch (_) {
+      report.focus();
+      report.select();
+      report.setSelectionRange(0, report.value.length);
+      status.textContent = 'Use Copy on the selected report, then paste it into the chat.';
+    }
+  });
+})();
+</script>
+</body>
+</html>
