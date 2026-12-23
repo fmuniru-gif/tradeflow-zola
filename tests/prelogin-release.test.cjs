@@ -104,6 +104,7 @@ test('unrelated embedded business and protocol modules remain unchanged',()=>{
     'diagnostics/financial-audit/capture.js','tools/financial-audit/analyze.cjs',
     'tests/financial-audit.browser.cjs','docs/financial-cash-divergence-audit.md',
     'diagnostics/iphone-activation-storage/index.html',
+    'diagnostics/iphone-save-check/index.html','tests/iphone-save-check.test.cjs',
     'STOCK_UNIT_COST_UPDATE.html','tools/stock-unit-cost-transform.cjs','tests/resilience-performance.browser.cjs','tests/recovery-source-proof.cjs','tests/recovery-source-proof.test.cjs',
     'PRODUCT_PRICE_UPDATE.html','tools/product-selling-price-transform.cjs','tests/pr12-raw-byte-delivery.test.cjs',
     'BNPL_UPDATE.html','js/bnpl-undertaking.js','js/institutional-undertaking.js','tools/bnpl-undertaking-transform.cjs','tests/bnpl-undertaking.browser.cjs',
