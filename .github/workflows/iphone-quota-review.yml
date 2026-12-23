@@ -15,13 +15,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: d0f7013437ef8cf5e77705a803a4d7aad006317a
+          ref: 107c9fd0049b4e0b36ebed548002b38c9e6f99cf
           fetch-depth: 0
           persist-credentials: false
       - name: Verify the exact release and scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^{tree})" = "956d7b6d551ba72717005abdb3105e748c80b829"
+          test "$(git rev-parse HEAD^{tree})" = "fd8dd76995db962a94885dc9398715f4b174a06e"
           git diff --check 8388c77f57ba2f1e5292144141243d6e6d1113ad HEAD
           git diff --name-only 8388c77f57ba2f1e5292144141243d6e6d1113ad HEAD | diff -u <(printf '%s\n' DAILY_BARCODE_UPDATE.html index.html sw.js tests/prelogin-release.test.cjs tests/sync-durability.browser.cjs tests/webkit-storage.test.cjs tools/build-pr11-delivery.cjs tools/save-receipt-transform.cjs tools/webkit-storage-transform.cjs) -
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020

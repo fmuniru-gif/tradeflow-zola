@@ -44,7 +44,9 @@ test('another window cannot overwrite a newer business save even after reading i
  const f=await setup();try{
   // Model a suspended background tab: only the foreground window may run startup writes.
   // This establishes the intended save ordering without two simultaneous bootstrap migrations.
-  const background=await f.context.newCDPSession(f.page);await background.send('Page.setWebLifecycleState',{state:'frozen'});
+  // WebKit has no CDP session. Run the same stale-window assertions with both tabs awake.
+  const background=process.env.TRADEFLOW_WEBKIT==='1'?null:await f.context.newCDPSession(f.page);
+  if(background)await background.send('Page.setWebLifecycleState',{state:'frozen'});
   const b=await f.context.newPage();await b.goto(f.url);await b.waitForFunction(()=>window.ZEZMS?.cloudSync);await b.evaluate(()=>ZEZMS.cloudSync.waitUntilReady(10000));
   // Startup may finish an earlier migration while the second window opens.
   // Reopen the foreground window from the final stored image, as the real guard
@@ -52,7 +54,7 @@ test('another window cannot overwrite a newer business save even after reading i
   // must still fail after the foreground window's actual business save.
   await b.reload();await b.waitForFunction(()=>window.ZEZMS?.cloudSync);await b.evaluate(()=>ZEZMS.cloudSync.waitUntilReady(10000));
   await b.evaluate(()=>ZEZMS.db.assertCurrent(DB_KEY));
-  await save(b);await background.send('Page.setWebLifecycleState',{state:'active'});
+  await save(b);if(background)await background.send('Page.setWebLifecycleState',{state:'active'});
   const result=await f.page.evaluate(()=>{ZEZMS.db.load(DB_KEY);DB.cashBalances.Cash=12;let message='';try{saveDB();}catch(e){message=e.message;}return {message,wallet:JSON.parse(localStorage.getItem(DB_KEY)).cashBalances.Cash};});assert.match(result.message,/ANOTHER_WINDOW/);assert.equal(result.wallet,75);
  }finally{await f.context.close();}
 });
@@ -61,6 +63,8 @@ if(process.env.TRADEFLOW_WEBKIT==='1')test('WebKit retries an uncommitted large 
  const f=await setup();
  try {
    const {page}=f;
+   // Keep the synthetic online signal across reloads inside the isolated test network.
+   await page.addInitScript(()=>Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>true}));
    async function reopen(){
      await page.reload();await page.waitForFunction(()=>window.ZEZMS?.cloudSync);
      await page.evaluate(()=>ZEZMS.cloudSync.waitUntilReady(10000));
