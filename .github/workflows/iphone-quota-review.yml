@@ -1,4 +1,4 @@
-name: Investigate two isolated synthetic outboxes
+name: Verify storage update on WebKit and Chromium
 on:
   push:
     branches: [review/iphone-quota-20261223]
@@ -7,38 +7,26 @@ permissions:
 jobs:
   verify:
     strategy:
+      fail-fast: false
       matrix:
-        suite: [webkit]
+        suite: [webkit, checks, sync, upgrade]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 107c9fd0049b4e0b36ebed548002b38c9e6f99cf
+          ref: ea97254895000a14c88da970ab41e2f605403881
           fetch-depth: 0
           persist-credentials: false
       - name: Verify the exact release and scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^{tree})" = "fd8dd76995db962a94885dc9398715f4b174a06e"
+          test "$(git rev-parse HEAD^{tree})" = "14ad1d6f11b1469ee359764465e7b32e553b9bb8"
           git diff --check 8388c77f57ba2f1e5292144141243d6e6d1113ad HEAD
           git diff --name-only 8388c77f57ba2f1e5292144141243d6e6d1113ad HEAD | diff -u <(printf '%s\n' DAILY_BARCODE_UPDATE.html index.html sw.js tests/prelogin-release.test.cjs tests/sync-durability.browser.cjs tests/webkit-storage.test.cjs tools/build-pr11-delivery.cjs tools/save-receipt-transform.cjs tools/webkit-storage-transform.cjs) -
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: Compare synthetic startup and local save with a small control
-        run: |
-          node <<'JS'
-          const fs=require('fs'),p='tests/sync-durability.browser.cjs';
-          const diagnostic=fs.readFileSync(p,'utf8').replace("const queue=await save(page);assert.equal(queue.length,1);",`
-            function summarize(list) {return list.map(op=>({kind:op.kind,reason:op.reason,fields:op.patches.map(p=>[p.action,p.collection,p.root,p.key, Object.keys(p.value||{}).slice(0,12)])}));}
-            console.log("STARTUP_QUEUE",JSON.stringify(summarize(await page.evaluate(()=>ZEZMS.cloudSync.getOutbox()))));
-            const queue=await save(page);
-            console.log("SAVED_QUEUE",JSON.stringify(summarize(queue)));assert.equal(queue.length,1);`);
-          fs.writeFileSync('tests/probe.browser.cjs',diagnostic);
-          const control=diagnostic.replace('2480000','125000').replace(/   const interrupted=await receive\(true\);[\s\S]*?   const result=await receive\(false\);/,"   const result=await receive(true);").replace('assert.equal(result.compact,true);','').replace('assert.ok(result.length>2621440);','');
-          fs.writeFileSync('tests/probe-small.browser.cjs', control);
-          JS
       - name: Run isolated regression and large receive checks
         run: |
           set -euo pipefail
@@ -47,7 +35,7 @@ jobs:
           engine=0
           case "$suite" in
             checks) set -- tests/*.test.cjs ;;
-            webkit) engine=1; set -- --test-name-pattern=WebKit tests/probe-small.browser.cjs tests/probe.browser.cjs ;;
+            webkit) engine=1; set -- tests/sync-durability.browser.cjs ;;
             sync) set -- tests/sync-durability.browser.cjs tests/activation-storage.browser.cjs tests/receipt-payment.browser.cjs ;;
             upgrade) set -- tests/pr11-cache-delivery.browser.cjs ;;
           esac

@@ -74,6 +74,10 @@ if(process.env.TRADEFLOW_WEBKIT==='1')test('WebKit retries an uncommitted large 
      const s=JSON.parse(localStorage.getItem('zezms_cloud_sync_m4_state'));
      s.cursor=2000;
      localStorage.setItem('zezms_cloud_sync_m4_state',JSON.stringify(s));
+     // Seed the existing historical snapshot before the timed startup check.
+     // Otherwise the empty fixture can independently enqueue a KPI history insert.
+     window.ZEZMSConfirmedJulySnapshot.apply();
+     if (!DB.kpiHistory.some(item=>item.id==='KPI-202607-CONFIRMED')) throw Error('Synthetic profile not initialized');
      DB.settings.largeNote='₵ 😀 ' + 'a'.repeat(2480000-JSON.stringify(DB).length);
      const original=JSON.stringify(DB);
      localStorage.setItem(DB_KEY,original);
@@ -114,7 +118,10 @@ if(process.env.TRADEFLOW_WEBKIT==='1')test('WebKit retries an uncommitted large 
    await reopen();
    assert.equal(await page.evaluate(()=>DB.cashLog.length===15 && DB.settings.largeNote.startsWith('₵ 😀 ') &&
       DB.cashLog.every(x=>x.note==='₵ '+'b'.repeat(13500)) && ZEZMS.cloudSync.getState().cursor===2015),true);
+   assert.equal(await page.evaluate(()=>ZEZMS.cloudSync.getOutbox().length),0);
    const queue=await save(page);assert.equal(queue.length,1);
+   assert.equal(queue[0].patches.filter(p=>p.collection==='cashLog' && p.action==='insert').length,1);
+   assert.equal(queue[0].patches.find(p=>p.collection==='cashLog').key,'synthetic-local-cash');
    await reopen();
    assert.equal(await page.evaluate(()=>DB.cashBalances.Cash===75 && DB.cashLog.length===16 &&
      ZEZMS.cloudSync.getOutbox().length===1 && !ZEZMS.syncDurability.pending()),true);
