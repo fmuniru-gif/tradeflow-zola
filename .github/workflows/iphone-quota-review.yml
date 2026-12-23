@@ -1,0 +1,40 @@
+name: Check storage usage with a synthetic WebKit profile
+on:
+  push:
+    branches: [review/iphone-quota-20261223]
+permissions:
+  contents: read
+jobs:
+  webkit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - name: Prepare WebKit
+        run: |
+          npm install --prefix "$RUNNER_TEMP/deps" --ignore-scripts --no-audit --no-fund playwright@1.56.0
+          "$RUNNER_TEMP/deps/node_modules/.bin/playwright" install --with-deps webkit > "$RUNNER_TEMP/engine.log" || { tail -25 "$RUNNER_TEMP/engine.log"; exit 1; }
+      - name: Compare representations on a synthetic local origin
+        run: |
+          node <<'JS'
+          const {webkit}=require(process.env.RUNNER_TEMP+'/deps/node_modules/playwright');
+          (async()=>{
+            const b=await webkit.launch();
+            try {
+              const c=await b.newContext({isMobile:true,serviceWorkers:'block'}),p=await c.newPage();
+              await c.route('**/*',r=>r.fulfill({contentType:'text/html',body:'<!doctype html>local test'}));
+              await p.goto('https://local.invalid/');
+              console.log(await p.evaluate(()=>{
+                const sample=JSON.stringify({memo:'₵🚀'.repeat(50),body:'a'.repeat(2650000)});
+                const ascii=sample.replace(/[^\x00-\x7f]/g,ch=>'\\u'+ch.charCodeAt(0).toString(16).padStart(4,'0'));
+                const options={wide:sample,escaped:ascii,roundtrip:new TextDecoder().decode(new TextEncoder().encode(ascii)),chunks:Array.from({length:Math.ceil(ascii.length/8192)},(_,i)=>String.fromCharCode(...new TextEncoder().encode(ascii.slice(i*8192,i*8192+8192)))).join('')};
+                const r={};
+                for(const [name,data] of Object.entries(options)){
+                  localStorage.removeItem('test');
+                  try{localStorage.setItem('test',data);r[name]=JSON.stringify(JSON.parse(localStorage.getItem('test')))===sample?'saved':'mismatch';}catch(e){r[name]=e.name;}
+                }
+                return r;
+              }));
+              await p.reload(); console.log(await p.evaluate(()=>['reopened',localStorage.getItem('test')?.length,navigator.vendor]));
+            }finally{await b.close();}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
