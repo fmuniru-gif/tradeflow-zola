@@ -54,6 +54,7 @@ function transformSaveReceipt(html, changes) {
 }
 
 function withoutSaveReceipt(html) {
+  html = require('./webkit-storage-transform.cjs').withoutWebkitStorage(html);
   if (!html.includes('id="saleReceiptActions"')) return html;
   return transformSaveReceipt(html, edits().reverse().map(([a,b]) => [b,a]));
 }
