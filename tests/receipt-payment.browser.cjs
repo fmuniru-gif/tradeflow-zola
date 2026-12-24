@@ -24,9 +24,9 @@ function backend({race=false,loseAck=false,offline=false,reject=false}={}){
  const rows=[],calls=[];let waiting=[],mode={race,loseAck,offline,reject,deviceStatus:'ACTIVE'};
  return {rows,calls,mode,async read(input){if(mode.offline)return {error:{message:'Failed to fetch'}};let found=rows.filter(r=>!input.filters.op_id||r.op_id===input.filters.op_id);if(input.filters.gt_seq!=null)found=found.filter(r=>r.seq>input.filters.gt_seq);return {data:input.single?found[0]||null:structuredClone(found),error:null};},async push(input){if(mode.offline)return {error:{message:'Failed to fetch'}};if(input.name==='zezms_m5a3_device_context')return {data:[Object.assign(mode.sparseContext?{device_status:mode.deviceStatus}:{device_id:input.args.p_device_id,owner_id:'OWNER-1',business_id:'BUSINESS-1',branch_id:'BRANCH-1',device_status:mode.deviceStatus},mode.contextOverride||{})],error:null};assert.equal(input.name,'zezms_ops_push');const op=input.args.p_operations[0];calls.push(structuredClone(op));if(mode.reject)return {error:{message:'ZEZMS_CASH_CONFLICT: synthetic server rejection'}};if(mode.race){await new Promise(resolve=>{waiting.push({op,resolve});if(waiting.length===2){const first=waiting.find(item=>item.op.deviceId===mode.preferDevice)||waiting[0];rows.push({seq:21+rows.length,op_id:first.op.opId,device_id:first.op.deviceId,payload:structuredClone(first.op),created_at:new Date().toISOString()});const pending=waiting;waiting=[];mode.race=false;pending.forEach(x=>x.resolve());}});}let row=rows.find(r=>r.op_id===op.opId);if(!row){row={seq:21+rows.length,op_id:op.opId,device_id:op.deviceId,payload:structuredClone(op),created_at:new Date().toISOString()};rows.push(row);}if(mode.loseAck){mode.loseAck=false;return {error:{message:'Failed to fetch'}};}return {data:[{op_id:row.op_id,server_seq:row.seq}],error:null};}};
 }
-async function fixture(backend,device='MAIN',role='OWNER',nativeStaff=false){
- if(!server.listening)await new Promise(r=>server.listen(0,'127.0.0.1',r));if(!browser)browser=await playwright.chromium.launch({headless:true,executablePath:process.env.CHROME_PATH});
- const context=await browser.newContext({serviceWorkers:'block'}),page=await context.newPage();page.on('pageerror',error=>console.error('BROWSER',error.message));context.setDefaultTimeout(15000);await context.route('**/*',r=>new URL(r.request().url()).hostname==='127.0.0.1'?r.continue():r.abort());
+async function fixture(backend,device='MAIN',role='OWNER',nativeStaff=false,contextOptions={}){
+ if(!server.listening)await new Promise(r=>server.listen(0,'127.0.0.1',r));if(!browser)browser=process.env.TRADEFLOW_WEBKIT==='1'?await playwright.webkit.launch({headless:true}):await playwright.chromium.launch({headless:true,executablePath:process.env.CHROME_PATH});
+ const context=await browser.newContext({...contextOptions,serviceWorkers:'block'}),page=await context.newPage();page.on('pageerror',error=>console.error('BROWSER',error.message));context.setDefaultTimeout(15000);await context.route('**/*',r=>new URL(r.request().url()).hostname==='127.0.0.1'?r.continue():r.abort());
  await page.exposeFunction('syntheticPaymentRead',x=>backend.read(x));await page.exposeFunction('syntheticPaymentPush',x=>backend.push(x));
  const url='http://127.0.0.1:'+server.address().port+'/payment-test.html';await page.goto(url);await page.waitForFunction(()=>window.ZEZMS?.receiptPayments);await page.evaluate(()=>ZEZMS.cloudSync.waitUntilReady(10000));
  await page.evaluate(({data,device})=>{
@@ -843,4 +843,72 @@ test('Print Receipt following Save Receipt still opens a normal receipt and send
     assert.equal(state.stock,1);
     assert.equal(state.wallet,825);
   } finally {await context.close();}
+});
+
+
+for (const [role,width] of [['OWNER',414],['MANAGER',360]]) {
+ test('Sale Out price adjustment opens with one tap and locks again for '+role,async()=>{
+   const {page,context}=await fixture(backend(),'PHONE',role,true,{
+     viewport:{width,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2
+   });
+   try{
+     await seedSale(page,'PHONE',false);
+     await page.evaluate(()=>pickProduct('Silver kettle'));
+     const unlock=page.locator('#posPriceUnlock'), input=page.locator('#posPriceAdj');
+     const dialog=page.locator('#modalBody'), pin=dialog.locator('#pinInput');
+     const confirm=dialog.getByRole('button',{name:'Confirm',exact:true});
+     const locked=async()=>{
+       assert.ok(await unlock.isVisible());
+       assert.ok(await input.evaluate(el=>el.readOnly));
+       assert.ok(await input.isHidden());
+       assert.ok(await pin.isHidden());
+     };
+     await locked();
+     const box=await unlock.boundingBox();
+     assert.ok(box.width>=44 && box.height>=44 && box.x>=0 && box.x+box.width<=width+1);
+     const initial=await snapshot(page);
+     await unlock.tap();
+     assert.equal(await pin.count(),1);
+     assert.equal(await dialog.locator('h3').innerText(),'Price Adjustment Entry Guard');
+     await dialog.getByRole('button',{name:'Cancel',exact:true}).tap();
+     await locked();
+     await unlock.tap();
+     await pin.fill('not-a-pin');
+     await confirm.tap();
+     assert.equal(await pin.count(),1);
+     assert.ok(await input.evaluate(el=>el.readOnly));
+     await pin.fill(await page.evaluate(()=>TRANSACTION_ENTRY_GUARD_PIN));
+     await confirm.tap();
+     assert.ok(await input.isEditable());
+     assert.ok(await unlock.isHidden());
+     assert.ok(await pin.isHidden());
+     await input.tap();
+     assert.equal(await pin.count(),0);
+     await input.fill('5.25');
+     await page.locator('button[onclick="addItemToList()"]').tap();
+     await locked();
+     assert.equal(await input.inputValue(),'0');
+     assert.deepEqual(await page.evaluate(()=>cart.map(({basePrice,adj,uPrice,lineTotal})=>
+       ({basePrice,adj,uPrice,lineTotal}))),[{basePrice:220,adj:5.25,uPrice:225.25,lineTotal:225.25}]);
+     assert.deepEqual(await snapshot(page),initial);
+   }finally{await context.close();}
+ });
+}
+test('Sale Out price adjustment keeps desktop double-click and keyboard access in phone layout',async()=>{
+ const {page,context}=await fixture(backend());
+ try {
+   await seedSale(page,'MAIN',false);
+   const input=page.locator('#posPriceAdj'),unlock=page.locator('#posPriceUnlock');
+   assert.ok(await input.isVisible());assert.ok(await unlock.isHidden());
+   await input.click();
+   assert.ok(await page.locator('#pinInput').isHidden());
+   await input.dblclick();
+   assert.equal(await page.locator('#pinInput').count(),1);
+   await page.locator('#modalBody').getByText('Cancel',{exact:true}).click();
+   await page.setViewportSize({width:390,height:844});
+   await unlock.waitFor({state:'visible'});
+   await unlock.focus();await page.keyboard.press('Enter');
+   assert.equal(await page.locator('#pinInput').count(),1);
+   assert.ok(await input.evaluate(el=>el.readOnly));
+ }finally{await context.close();}
 });

@@ -38,7 +38,11 @@ test('existing recovery verifies exact original and compact representations acro
 });
 test('reversing storage edits reproduces the prior verified app, including the original sync and authentication rules',()=>{
   const d=require('../tools/build-pr11-delivery.cjs');
-  const runtime=d.assembledShell(d.assetBytes('index.html').toString());
+  const {withoutPriceAdjTouch,transformPriceAdjTouch,edits:touchEdits}=require('../tools/price-adj-touch-transform.cjs');
+  const current=d.assembledShell(d.assetBytes('index.html').toString());
+  const runtime=withoutPriceAdjTouch(current);
+  assert.equal(d.sha(runtime.replace(d.DELIVERY,'20261223-webkit-storage-r1')),'c52e9d3c468d79664ef475e9432f451d0e9ff505e94d557a100e6c2ebaedbe75');
+  assert.ok(transformPriceAdjTouch(runtime,touchEdits())===current);
   const old=withoutWebkitStorage(runtime);
   assert.equal(d.sha(old.replace(d.DELIVERY,'20261222-save-receipt-r1')),'94d9eb1a4b468252b47758f5dc2d0a3cfbe6e61021ddfe5fe69ae2589588a6e0');
   assert.ok(transformWebkitStorage(old,edits())===runtime);

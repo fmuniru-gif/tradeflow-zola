@@ -46,6 +46,7 @@ function transformWebkitStorage(html, changes) {
   return html;
 }
 function withoutWebkitStorage(html) {
+  html = require('./price-adj-touch-transform.cjs').withoutPriceAdjTouch(html);
   if (!html.includes('storageText:function webkitDatabaseText(')) return html;
   return transformWebkitStorage(html, edits().reverse().map(([a,b])=>[b,a]));
 }
