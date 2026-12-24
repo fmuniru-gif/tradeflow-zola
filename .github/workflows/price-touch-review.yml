@@ -1,4 +1,4 @@
-name: Trace entry redraws on WebKit and Chromium
+name: Locate the source of startup refreshes on WebKit and Chromium
 on:
   push:
     branches: [review/price-adj-touch-20261224]
@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [touch, webkit]
+        suite: [touch]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -34,11 +34,11 @@ jobs:
           const revised=orig.replace("     await page.evaluate(()=>pickProduct('Silver kettle'));",`
             page.on('console',msg=>{if(msg.text().startsWith('TRACE'))console.log(msg.text());});
             await page.evaluate(()=>{
-             const initial=performance.now();
+             Error.stackTraceLimit=100; const initial=performance.now();
              for(const name of ['render','clearProductEntry','nav','addItemToList','viewPOS','closeModal']){
                const original=window[name];
                window[name]=function(...args){
-                 console.log("TRACE "+Math.round(performance.now()-initial)+" "+name+" "+String(currentView)+" selected="+!!$('posProduct')?.value+" "+String(new Error().stack).slice(0,920));
+                 console.log("TRACE "+Math.round(performance.now()-initial)+" "+name+" "+String(currentView)+" selected="+!!$('posProduct')?.value+" "+String(new Error().stack).split('\\n').slice(-5).join(' '));
                  return original.apply(this,args);
                };
              }
