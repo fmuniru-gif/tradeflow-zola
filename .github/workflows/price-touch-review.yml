@@ -1,4 +1,4 @@
-name: Verify the Price adj tap action on WebKit and Chromium
+name: Trace entry redraws on WebKit and Chromium
 on:
   push:
     branches: [review/price-adj-touch-20261224]
@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [webkit, checks, sync, upgrade, touch]
+        suite: [touch, webkit]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -27,6 +27,26 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
+      - name: Trace synthetic view refresh timing without recording inputs
+        run: |
+          node <<'JS'
+          const fs=require('fs'),orig=fs.readFileSync('tests/receipt-payment.browser.cjs','utf8');
+          const revised=orig.replace("     await page.evaluate(()=>pickProduct('Silver kettle'));",`
+            page.on('console',msg=>{if(msg.text().startsWith('TRACE'))console.log(msg.text());});
+            await page.evaluate(()=>{
+             const initial=performance.now();
+             for(const name of ['render','clearProductEntry','nav','addItemToList','viewPOS','closeModal']){
+               const original=window[name];
+               window[name]=function(...args){
+                 console.log("TRACE "+Math.round(performance.now()-initial)+" "+name+" "+String(currentView)+" selected="+!!$('posProduct')?.value+" "+String(new Error().stack).slice(0,920));
+                 return original.apply(this,args);
+               };
+             }
+             document.addEventListener('click',e=>console.log("TRACE "+Math.round(performance.now()-initial)+" click "+e.target.id+" "+e.target.tagName+" "+e.target.closest('button')?.textContent.trim().slice(0,15)),true);
+             pickProduct('Silver kettle');
+            });`);
+          fs.writeFileSync('tests/trace.browser.cjs',revised);
+          JS
       - name: Run isolated regression and Sale Out checks
         run: |
           set -euo pipefail
@@ -34,9 +54,9 @@ jobs:
           suite="${{ matrix.suite }}"
           engine=0
           case "$suite" in
-            touch) set -- --test-name-pattern=Sale.Out.price.adjustment tests/receipt-payment.browser.cjs ;;
+            touch) set -- --test-name-pattern=Sale.Out.price.adjustment tests/trace.browser.cjs ;;
             checks) set -- tests/*.test.cjs ;;
-            webkit) engine=1; set -- --test-name-pattern=Sale.Out.price.adjustment tests/receipt-payment.browser.cjs ;;
+            webkit) engine=1; set -- --test-name-pattern=Sale.Out.price.adjustment tests/trace.browser.cjs ;;
             sync) set -- tests/sync-durability.browser.cjs tests/activation-storage.browser.cjs tests/receipt-payment.browser.cjs ;;
             upgrade) set -- tests/pr11-cache-delivery.browser.cjs ;;
           esac
