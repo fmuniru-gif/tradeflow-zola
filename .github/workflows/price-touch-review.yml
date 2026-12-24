@@ -1,4 +1,4 @@
-name: Locate the source of startup refreshes on WebKit and Chromium
+name: Verify the Price adj tap action on WebKit and Chromium
 on:
   push:
     branches: [review/price-adj-touch-20261224]
@@ -9,44 +9,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [touch]
+        suite: [webkit, checks, sync, upgrade, touch, durability]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 17eae0a872cf2866db8206b7fa3c27d04a9042d1
+          ref: 673122b3ffb688e0d7f673142bc9c283fba452bd
           fetch-depth: 0
           persist-credentials: false
       - name: Verify the exact release and scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^{tree})" = "18886fcc526ba77f71d76ddd14b48a850fd262ab"
+          test "$(git rev-parse HEAD^{tree})" = "7ac708731bd9b42ad5c190579a3fbd8386562503"
           git diff --check be9f886ccc6494eacfaa9571059c7d9968ef8593 HEAD
           git diff --name-only be9f886ccc6494eacfaa9571059c7d9968ef8593 HEAD | diff -u <(printf '%s\n' DAILY_BARCODE_UPDATE.html index.html sw.js tests/prelogin-release.test.cjs tests/receipt-payment.browser.cjs tests/webkit-storage.test.cjs tools/build-pr11-delivery.cjs tools/price-adj-touch-transform.cjs tools/webkit-storage-transform.cjs) -
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: Trace synthetic view refresh timing without recording inputs
-        run: |
-          node <<'JS'
-          const fs=require('fs'),orig=fs.readFileSync('tests/receipt-payment.browser.cjs','utf8');
-          const revised=orig.replace("     await page.evaluate(()=>pickProduct('Silver kettle'));",`
-            page.on('console',msg=>{if(msg.text().startsWith('TRACE'))console.log(msg.text());});
-            await page.evaluate(()=>{
-             Error.stackTraceLimit=100; const initial=performance.now();
-             for(const name of ['render','clearProductEntry','nav','addItemToList','viewPOS','closeModal']){
-               const original=window[name];
-               window[name]=function(...args){
-                 console.log("TRACE "+Math.round(performance.now()-initial)+" "+name+" "+String(currentView)+" selected="+!!$('posProduct')?.value+" "+String(new Error().stack).split('\\n').slice(-5).join(' '));
-                 return original.apply(this,args);
-               };
-             }
-             document.addEventListener('click',e=>console.log("TRACE "+Math.round(performance.now()-initial)+" click "+e.target.id+" "+e.target.tagName+" "+e.target.closest('button')?.textContent.trim().slice(0,15)),true);
-             pickProduct('Silver kettle');
-            });`);
-          fs.writeFileSync('tests/trace.browser.cjs',revised);
-          JS
       - name: Run isolated regression and Sale Out checks
         run: |
           set -euo pipefail
@@ -54,10 +34,11 @@ jobs:
           suite="${{ matrix.suite }}"
           engine=0
           case "$suite" in
-            touch) set -- --test-name-pattern=Sale.Out.price.adjustment tests/trace.browser.cjs ;;
+            touch) set -- --test-name-pattern=Sale.Out.price.adjustment tests/receipt-payment.browser.cjs ;;
             checks) set -- tests/*.test.cjs ;;
-            webkit) engine=1; set -- --test-name-pattern=Sale.Out.price.adjustment tests/trace.browser.cjs ;;
-            sync) set -- tests/sync-durability.browser.cjs tests/activation-storage.browser.cjs tests/receipt-payment.browser.cjs ;;
+            webkit) engine=1; set -- --test-name-pattern=Sale.Out.price.adjustment tests/receipt-payment.browser.cjs ;;
+            sync) set -- tests/activation-storage.browser.cjs tests/receipt-payment.browser.cjs ;;
+            durability) set -- tests/sync-durability.browser.cjs ;;
             upgrade) set -- tests/pr11-cache-delivery.browser.cjs ;;
           esac
           npm install --prefix "$RUNNER_TEMP/deps" --ignore-scripts --no-audit --no-fund playwright@1.56.0

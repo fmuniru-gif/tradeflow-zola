@@ -890,6 +890,13 @@ for (const [role,width] of [['OWNER',414],['MANAGER',360]]) {
      await input.tap();
      assert.equal(await pin.count(),0);
      await input.fill('5.25');
+     // Status-only background updates must not discard the open entry.
+     const preserved=await page.evaluate(async()=>{
+       const field=$('posPriceAdj');
+       await ZEZMS.convergence.refresh();
+       return {same:field===$('posPriceAdj'),product:$('posProduct').value,adj:field.value};
+     });
+     assert.deepEqual(preserved,{same:true,product:'Silver kettle',adj:'5.25'});
      const add=page.locator('button[onclick="addItemToList()"]');
      await add.scrollIntoViewIfNeeded();
      await add.tap();
