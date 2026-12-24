@@ -858,6 +858,7 @@ for (const [role,width] of [['OWNER',414],['MANAGER',360]]) {
      const dialog=page.locator('#modalBody'), pin=dialog.locator('#pinInput');
      const confirm=dialog.getByRole('button',{name:'Confirm',exact:true});
      const locked=async()=>{
+       await unlock.waitFor({state:'visible'});
        assert.ok(await unlock.isVisible());
        assert.ok(await input.evaluate(el=>el.readOnly));
        assert.ok(await input.isHidden());
@@ -868,24 +869,37 @@ for (const [role,width] of [['OWNER',414],['MANAGER',360]]) {
      assert.ok(box.width>=44 && box.height>=44 && box.x>=0 && box.x+box.width<=width+1);
      const initial=await snapshot(page);
      await unlock.tap();
+     await pin.waitFor({state:'visible'});
      assert.equal(await pin.count(),1);
      assert.equal(await dialog.locator('h3').innerText(),'Price Adjustment Entry Guard');
      await dialog.getByRole('button',{name:'Cancel',exact:true}).tap();
      await locked();
      await unlock.tap();
+     await pin.waitFor({state:'visible'});
      await pin.fill('not-a-pin');
      await confirm.tap();
+     await page.getByText('Incorrect PIN!',{exact:true}).waitFor({state:'visible'});
      assert.equal(await pin.count(),1);
      assert.ok(await input.evaluate(el=>el.readOnly));
      await pin.fill(await page.evaluate(()=>TRANSACTION_ENTRY_GUARD_PIN));
      await confirm.tap();
+     await input.waitFor({state:'visible'});
      assert.ok(await input.isEditable());
      assert.ok(await unlock.isHidden());
      assert.ok(await pin.isHidden());
      await input.tap();
      assert.equal(await pin.count(),0);
      await input.fill('5.25');
-     await page.locator('button[onclick="addItemToList()"]').tap();
+     const add=page.locator('button[onclick="addItemToList()"]');
+     await add.scrollIntoViewIfNeeded();
+     await add.tap();
+     await page.waitForFunction(()=>cart.length===1,null,{timeout:4000}).catch(async error=>{
+       console.error('Synthetic cart state',await page.evaluate(()=>({
+         count:cart.length, selected:!!$('posProduct')?.value, adjustment:$('posPriceAdj')?.value,
+         notices:$('toasts')?.innerText,focus:document.activeElement.id
+       })));
+       throw error;
+     });
      await locked();
      assert.equal(await input.inputValue(),'0');
      assert.deepEqual(await page.evaluate(()=>cart.map(({basePrice,adj,uPrice,lineTotal})=>
