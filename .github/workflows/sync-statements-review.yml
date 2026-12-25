@@ -1,0 +1,58 @@
+name: Verify the TradeFlow automatic upload and statements
+on:
+  push:
+    branches: [review/auto-upload-statements-20261225]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [checks, sync, upgrade, durability, webkit]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ae760f57b8005dc15420707cddf2b58526ae90c2
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the exact release and scope
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{tree})" = "37607c02c31ab9fd6b46ef4aef81246ae3857002"
+          git diff --check 3a1550c8a6c85aae0190df36b50cdcee53b9c773 HEAD
+          git diff --name-only 3a1550c8a6c85aae0190df36b50cdcee53b9c773 HEAD | diff -u <(printf '%s\n' DAILY_BARCODE_UPDATE.html index.html sw.js tests/prelogin-release.test.cjs tests/receipt-payment.browser.cjs tests/webkit-storage.test.cjs tools/build-pr11-delivery.cjs tools/price-adj-touch-transform.cjs tools/sync-statements-transform.cjs) -
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Run isolated sync and management report checks
+        run: |
+          set -euo pipefail
+          node tools/build-pr11-delivery.cjs --check
+          suite="${{ matrix.suite }}"
+          engine=0
+          case "$suite" in
+            touch) set -- '--test-name-pattern=Sale.Out.price.adjustment|Financial.statement|Automatic.upload' tests/receipt-payment.browser.cjs ;;
+            checks) set -- tests/*.test.cjs ;;
+            webkit) engine=1; set -- '--test-name-pattern=Sale.Out.price.adjustment|Financial.statement|Automatic.upload' tests/receipt-payment.browser.cjs ;;
+            sync) set -- tests/activation-storage.browser.cjs tests/receipt-payment.browser.cjs tests/sync-context-queue.browser.cjs ;;
+            durability) set -- tests/sync-durability.browser.cjs ;;
+            upgrade) set -- tests/pr11-cache-delivery.browser.cjs ;;
+          esac
+          npm install --prefix "$RUNNER_TEMP/deps" --ignore-scripts --no-audit --no-fund playwright@1.56.0
+          mkdir -p "$RUNNER_TEMP/isolated"
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/browsers"
+          if [ "$engine" = 1 ]; then
+            "$RUNNER_TEMP/deps/node_modules/.bin/playwright" install --with-deps webkit > "$RUNNER_TEMP/engine.log" || { tail -25 "$RUNNER_TEMP/engine.log"; exit 1; }
+          fi
+          if [[ "$suite" =~ ^(sync|touch|webkit|checks)$ ]]; then
+            command -v pdftotext >/dev/null || (sudo apt-get update -q && sudo apt-get install -y poppler-utils)
+          fi
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs env -i PATH="$3" HOME="$4/isolated" LANG=C.UTF-8 CHROME_PATH=/usr/bin/google-chrome PLAYWRIGHT_CORE_PATH="$4/deps/node_modules/playwright-core" PLAYWRIGHT_BROWSERS_PATH="$4/browsers" TRADEFLOW_WEBKIT="$5" node --test --test-reporter=tap --test-concurrency=3 "${@:6}"
+          ' bash "$(id -u)" "$(id -g)" "$PATH" "$RUNNER_TEMP" "$engine" "$@"
+          git diff --exit-code
