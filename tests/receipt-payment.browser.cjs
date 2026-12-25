@@ -11,6 +11,12 @@ const hook=`    _test: {
         session=Object.hasOwn(override,'session')?override.session:device==='MAIN'?{user:{id:'OWNER-1',email:'synthetic@example.invalid'}}:{user:{id:'ANONYMOUS-'+device,is_anonymous:true,app_metadata:{provider:'anonymous'}}};
         function query(){const q={filters:{},single:false,select(){return q;},eq(k,v){q.filters[k]=v;return q;},gt(k,v){q.filters['gt_'+k]=v;return q;},order(){return q;},limit(){return q;},maybeSingle(){q.single=true;return q;},abortSignal(){return window.syntheticPaymentRead({filters:q.filters,single:q.single});}};return q;}
         client={from(){return query();},rpc(name,args){return {then(resolve,reject){return window.syntheticPaymentPush({name,args}).then(resolve,reject);},abortSignal(){return window.syntheticPaymentPush({name,args});}};}};
+        if(override.syntheticLive) {
+          client.removeChannel=()=>{};
+          client.channel=()=>({on(_type,_filter,handler){window.syntheticInsert=handler;return this;},subscribe(cb){cb('SUBSCRIBED');return this;}});
+          Object.assign(r70Transition,{source:'server',checkedAt:new Date().toISOString(),prepared:false});
+          subscribeRealtime();
+        }
         window.ZEZMS_M43_CAPABILITY_GUARD=async function(){};
         window.ZEZMS_M43_LAST_CAPABILITY={activationCursor:0};
         observedSnapshot=cleanSnapshot(getDatabase());persistState();persistQueue();persistFailedOperations();persistAppliedOperations();
@@ -932,4 +938,179 @@ test('Sale Out price adjustment keeps desktop double-click and keyboard access i
    assert.equal(await page.locator('#pinInput').count(),1);
    assert.ok(await input.evaluate(el=>el.readOnly));
  }finally{await context.close();}
+});
+
+async function useLiveFixture(page,device='CAMON') {
+  await page.evaluate(device => {
+    ZEZMS.cloudSync._test.configureReceiptPaymentTest(device,true,{syntheticLive:true,state:{
+      liveSyncDesired:true, liveSyncEnabled:true, status:'live',
+      lastPullAt:new Date().toISOString(), supabaseUrl:'https://synthetic.supabase.co'
+    }});
+  },device);
+}
+async function localCash(page, count, offline=false) {
+  return page.evaluate(({count,offline}) => {
+    if (offline) Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>false});
+    for(let i=1;i<=count;i++){
+      const key='Cash in Hand', before=DB.cashBalances[key];
+      DB.cashLog.push({id:'retry-'+(DB.cashLog.length+1),amount:5,action:'Add',cashType:key,before,after:before+5,at:'2026-12-25T12:00:00Z'});
+      DB.cashBalances[key]+=5;
+      saveDB();
+    }
+    return ZEZMS.cloudSync.getOutbox().map(op=>op.opId);
+  },{count,offline});
+}
+async function waitForDrain(page) {
+  await page.waitForFunction(()=>{const c=ZEZMS.cloudSync;return !c.getOutbox().length &&
+    c.getState().cursor>=21 && !c.getFailedOperations().length;},null,{timeout:19000});
+}
+test('Automatic upload records the real database load time, saves a Camon sale and delivers it once to Main',async()=>{
+  const cloud=backend(), camon=await fixture(cloud,'CAMON'), main=await fixture(cloud);
+  try {
+    const page=camon.page;
+    for (const device of [page,main.page]) {
+      await device.waitForFunction(()=>Number.isFinite(ZEZMS.startupPerformance?.getSnapshot().marks['local-database-loaded']));
+      assert.ok(await device.evaluate(()=>/Local database ready<\/span><b>\d+ ms/.test(ZEZMS.cloudSync.syncCardHtml())));
+    }
+    await seedSale(page,'CAMON',false);
+    await seedSale(main.page,'MAIN',false);
+    await useLiveFixture(main.page,'MAIN');
+    await useLiveFixture(page);
+    await enterKettle(page,500);
+    await page.getByRole('button',{name:'Save Receipt',exact:true}).click();
+    await waitForDrain(page);
+    // One checkout can also publish related records. Verify each business
+    // effect once and require a unique operation ID for every normal POST.
+    const inserts=cloud.rows.flatMap(r=>r.payload.patches.filter(p=>p.action==='insert'));
+    for (const kind of ['sales','receipts','cashLog']) assert.equal(inserts.filter(p=>p.collection===kind).length,1,kind);
+    assert.equal(new Set(cloud.calls.map(op=>op.opId)).size,cloud.calls.length);
+    console.log('Synthetic sale operation types',cloud.rows.map(row=>row.payload.kind));
+    const seq=cloud.rows.at(-1).seq;
+    await main.page.evaluate(seq=>{
+      syntheticInsert({new:{seq}});
+      syntheticInsert({new:{seq}});
+    },seq);
+    await main.page.waitForFunction(seq=>ZEZMS.cloudSync.getState().cursor===seq,seq);
+    for (const p of [page,main.page]) {
+      const s=await saleEvidence(p);
+      assert.equal(s.cash,1);assert.equal(s.receipts.length,1);
+      assert.equal(s.wallet,425);assert.equal(s.sales.length,1);assert.equal(s.stock,3);
+      assert.equal(s.pending,0);assert.equal(s.failed.length,0);
+    }
+  } finally {await camon.context.close();await main.context.close();}
+});
+
+test('Automatic upload recovers two durable transactions after a missed online event without a manual click',async()=>{
+  const cloud=backend(),{page,context}=await fixture(cloud,'CAMON');
+  try {
+    await useLiveFixture(page);
+    const ids=await localCash(page,2,true);
+    assert.equal(ids.length,2);
+    await page.waitForTimeout(1250);
+    assert.equal(cloud.calls.length,0);
+    await page.evaluate(async()=>{
+      Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>true});
+      await ZEZMS.cloudSync.pullNow(true); // a successful receive can mark a non-empty queue live
+    });
+    assert.match(await page.evaluate(()=>ZEZMS.cloudSync.getState().connectionLabel),/2 queued/);
+    await waitForDrain(page);
+    assert.deepEqual(cloud.calls.map(op=>op.opId),ids);
+    assert.equal((await snapshot(page)).cash['Cash in Hand'],35);
+  } finally {await context.close();}
+});
+
+test('Automatic upload retries a temporary outage after the first reconnect fails, preserving operation identity',async()=>{
+  const cloud=backend({offline:true}),{page,context}=await fixture(cloud,'CAMON');
+  try {
+    await useLiveFixture(page);
+    const ids=await localCash(page,1);
+    await page.waitForFunction(()=>ZEZMS.cloudSync.getFailedOperations().length===1);
+    await page.waitForTimeout(2350);
+    cloud.mode.offline=false;
+    await waitForDrain(page);
+    assert.deepEqual(cloud.rows.map(r=>r.op_id),ids);
+    assert.equal((await snapshot(page)).cash['Cash in Hand'],30);
+  } finally {await context.close();}
+});
+
+test('Automatic upload respects manual pause and later configuration or account changes',async()=>{
+  const cloud=backend(),{page,context}=await fixture(cloud,'CAMON');
+  try {
+    await useLiveFixture(page);
+    await localCash(page,1);
+    await page.evaluate(()=>m4StopLiveSync());
+    await page.waitForTimeout(1250);
+    assert.equal(cloud.calls.length,0);
+    assert.equal((await snapshot(page)).outbox.length,1);
+    await useLiveFixture(page);
+    await localCash(page,2);
+    await page.evaluate(()=>ZEZMS.cloudSync._test.configureReceiptPaymentTest('CAMON',true,{
+      syntheticLive:true,state:{syncOwnerId:'OTHER',liveSyncEnabled:true,liveSyncDesired:true,
+      supabaseUrl:'https://other.supabase.co',configurationVerificationRequired:true}}));
+    await page.waitForTimeout(5300);
+    assert.equal(cloud.calls.length,0);
+    assert.ok((await snapshot(page)).outbox.length);
+  } finally {await context.close();}
+});
+
+test('Financial statement selects an independent month, keeps current balances and downloads a read-only A4 PDF',async()=>{
+  const cloud=backend(), {page,context}=await fixture(cloud,'MAIN','OWNER',true,{viewport:{width:360,height:780},isMobile:true,hasTouch:true});
+  try {
+    await page.evaluate(()=>{
+      Object.assign(DB,{selectedMonth:12,selectedYear:2026,
+        stockRows:[{id:'test-row',year:2026,month:12,tSales:230,profit:70,uCost:25,rStock:8}],
+        kpiHistory:[...DB.kpiHistory,{year:2026,month:11,totalSales:1300,gross:400,net:300,expenses:100,cashBuckets:55555,confirmedClosing:true}],
+        expenses:[{date:'2026-12-25',amount:20}],cashBalances:{'Cash in Hand':50,'Test wallet':200},
+        debtors:[{id:'D',balance:90}],creditors:[{id:'C',balance:60}],depositors:[{id:'P',balance:20}]});
+      // Keep the established closing history. Seed custom wallets and IDs
+      // before the baseline so unrelated startup jobs have no changes to save.
+      window.ZEZMSConfirmedJulySnapshot.apply();
+      ZEZMS.cashWallets.ensureRegistry();
+      ZEZMS.cloudSync._test.ensureSyncIds(DB);
+      ZEZMS.db.save(DB_KEY,DB);
+      ZEZMS.cloudSync._test.configureReceiptPaymentTest('MAIN',false);
+      nav('financial-statement');
+    });
+    const ui=page.locator('#financialStatement');
+    await ui.waitFor({timeout:4000});
+    assert.ok(await page.locator('#mainNav [data-group="management"] [data-view="financial-statement"]').count());
+    assert.equal(await page.locator('#fsMonth').inputValue(),'2026-12');
+    assert.match(await ui.innerText(),/₵ 50\.00/);
+    assert.ok(await ui.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    const evidence=()=>page.evaluate(()=>JSON.stringify([DB,localStorage.getItem(DB_KEY),ZEZMS.cloudSync.getOutbox(),ZEZMS.cloudSync.getState().cursor]));
+    const before=await evidence();
+    assert.deepEqual((await snapshot(page)).outbox,[]);
+    await page.locator('#fsMonth').selectOption('2026-11');
+    const text=await ui.innerText();
+    for(const item of ['1,300.00','900.00','400.00','100.00','300.00','250.00','200.00','90.00','60.00','20.00','460.00'])assert.ok(text.includes(item),item);
+    assert.ok(!text.includes('55,555'));
+    const pending=page.waitForEvent('download');
+    await page.locator('#fsDownload').click();
+    const file=await pending;
+    assert.equal(file.suggestedFilename(),'TradeFlow_Financial_Statement_2026-11.pdf');
+    const pdf=fs.readFileSync(await file.path());
+    assert.ok(pdf.toString('latin1',0,5)==='%PDF-');
+    const plain=require('node:child_process').execFileSync('pdftotext',['-layout','-','-'],{input:pdf}).toString();
+    assert.match(plain,/November 2026/);
+    assert.match(plain,/Net profit\s+₵\s*300\.00/);
+    assert.match(plain,/Net working capital\s+₵\s*460\.00/);
+    assert.match(plain,/Local copy only/);
+    assert.equal(plain.split('\f').filter(s=>s.trim()).length,1);
+    assert.equal(await evidence(),before);
+    assert.equal(cloud.calls.length,0);
+    await page.evaluate(()=>{DB.stockRows[0].profit=null;ZEZMS.db.save(DB_KEY,DB);});
+    await page.locator('#fsMonth').selectOption('2026-12');
+    assert.match(await ui.innerText(),/Unavailable/);
+  } finally {await context.close();}
+});
+
+test('Financial statement refuses a Manager even with a direct route',async()=>{
+  const {page,context}=await fixture(backend(),'CAMON','MANAGER',true);
+  try {
+    assert.equal(await page.evaluate(()=>{
+      nav('financial-statement');
+      return ZEZMS.financialStatement.allowed() || !!ZEZMS.financialStatement.viewHTML() ||
+        !!document.getElementById('fsDownload') || ZEZMS.staffAuth.canView('financial-statement');
+    }),false);
+  } finally {await context.close();}
 });

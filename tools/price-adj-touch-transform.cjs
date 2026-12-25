@@ -49,6 +49,7 @@ function transformPriceAdjTouch(html, changes) {
   return html;
 }
 function withoutPriceAdjTouch(html) {
+  html=require('./sync-statements-transform.cjs').withoutSyncStatements(html);
   if (!html.includes('id="posPriceUnlock"')) return html;
   return transformPriceAdjTouch(html, edits().reverse().map(([a,b,count])=>[b,a,count]));
 }

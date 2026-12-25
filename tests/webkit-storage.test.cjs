@@ -39,7 +39,11 @@ test('existing recovery verifies exact original and compact representations acro
 test('reversing storage edits reproduces the prior verified app, including the original sync and authentication rules',()=>{
   const d=require('../tools/build-pr11-delivery.cjs');
   const {withoutPriceAdjTouch,transformPriceAdjTouch,edits:touchEdits}=require('../tools/price-adj-touch-transform.cjs');
-  const current=d.assembledShell(d.assetBytes('index.html').toString());
+  const {edits:changes,transformSyncStatements,withoutSyncStatements}=require('../tools/sync-statements-transform.cjs');
+  const deployed=d.assembledShell(d.assetBytes('index.html').toString());
+  const current=withoutSyncStatements(deployed);
+  assert.equal(d.sha(current.replace(d.DELIVERY,'20261224-price-adj-touch-r1')),'fa9d9facebb10bef406f82db3f9cdcc2b7beb22fa797e8c96e3145f980b811be');
+  assert.ok(transformSyncStatements(current,changes())===deployed);
   const runtime=withoutPriceAdjTouch(current);
   assert.equal(d.sha(runtime.replace(d.DELIVERY,'20261223-webkit-storage-r1')),'c52e9d3c468d79664ef475e9432f451d0e9ff505e94d557a100e6c2ebaedbe75');
   assert.ok(transformPriceAdjTouch(runtime,touchEdits())===current);
