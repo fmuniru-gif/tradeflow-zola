@@ -13,8 +13,9 @@ const hook=`    _test: {
         client={from(){return query();},rpc(name,args){return {then(resolve,reject){return window.syntheticPaymentPush({name,args}).then(resolve,reject);},abortSignal(){return window.syntheticPaymentPush({name,args});}};}};
         if(override.syntheticLive) {
           client.removeChannel=()=>{};
-          client.channel=()=>({on(){return this;},subscribe(cb){cb('SUBSCRIBED');return this;}});
+          client.channel=()=>({on(_type,_filter,handler){window.syntheticInsert=handler;return this;},subscribe(cb){cb('SUBSCRIBED');return this;}});
           Object.assign(r70Transition,{source:'server',checkedAt:new Date().toISOString(),prepared:false});
+          subscribeRealtime();
         }
         window.ZEZMS_M43_CAPABILITY_GUARD=async function(){};
         window.ZEZMS_M43_LAST_CAPABILITY={activationCursor:0};
@@ -939,20 +940,20 @@ test('Sale Out price adjustment keeps desktop double-click and keyboard access i
  }finally{await context.close();}
 });
 
-async function useLiveFixture(page) {
-  await page.evaluate(() => {
-    ZEZMS.cloudSync._test.configureReceiptPaymentTest('CAMON',true,{syntheticLive:true,state:{
+async function useLiveFixture(page,device='CAMON') {
+  await page.evaluate(device => {
+    ZEZMS.cloudSync._test.configureReceiptPaymentTest(device,true,{syntheticLive:true,state:{
       liveSyncDesired:true, liveSyncEnabled:true, status:'live',
       lastPullAt:new Date().toISOString(), supabaseUrl:'https://synthetic.supabase.co'
     }});
-  });
+  },device);
 }
 async function localCash(page, count, offline=false) {
   return page.evaluate(({count,offline}) => {
     if (offline) Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>false});
     for(let i=1;i<=count;i++){
       const key='Cash in Hand', before=DB.cashBalances[key];
-      DB.cashLog.push({id:'retry-'+i,amount:5,action:'Add',cashType:key,before,after:before+5,at:'2026-12-25T12:00:00Z'});
+      DB.cashLog.push({id:'retry-'+(DB.cashLog.length+1),amount:5,action:'Add',cashType:key,before,after:before+5,at:'2026-12-25T12:00:00Z'});
       DB.cashBalances[key]+=5;
       saveDB();
     }
@@ -973,14 +974,26 @@ test('Automatic upload records the real database load time, saves a Camon sale a
     }
     await seedSale(page,'CAMON',false);
     await seedSale(main.page,'MAIN',false);
+    await useLiveFixture(main.page,'MAIN');
     await useLiveFixture(page);
     await enterKettle(page,500);
     await page.getByRole('button',{name:'Save Receipt',exact:true}).click();
     await waitForDrain(page);
-    assert.equal(cloud.rows.length,1);
-    await main.page.evaluate(()=>ZEZMS.cloudSync.pullNow(true));
+    // One checkout can also publish related records. Verify each business
+    // effect once and require a unique operation ID for every normal POST.
+    const inserts=cloud.rows.flatMap(r=>r.payload.patches.filter(p=>p.action==='insert'));
+    for (const kind of ['sales','receipts','cashLog']) assert.equal(inserts.filter(p=>p.collection===kind).length,1,kind);
+    assert.equal(new Set(cloud.calls.map(op=>op.opId)).size,cloud.calls.length);
+    console.log('Synthetic sale operation types',cloud.rows.map(row=>row.payload.kind));
+    const seq=cloud.rows.at(-1).seq;
+    await main.page.evaluate(seq=>{
+      syntheticInsert({new:{seq}});
+      syntheticInsert({new:{seq}});
+    },seq);
+    await main.page.waitForFunction(seq=>ZEZMS.cloudSync.getState().cursor===seq,seq);
     for (const p of [page,main.page]) {
       const s=await saleEvidence(p);
+      assert.equal(s.cash,1);assert.equal(s.receipts.length,1);
       assert.equal(s.wallet,425);assert.equal(s.sales.length,1);assert.equal(s.stock,3);
       assert.equal(s.pending,0);assert.equal(s.failed.length,0);
     }
