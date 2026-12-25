@@ -1059,9 +1059,14 @@ test('Financial statement selects an independent month, keeps current balances a
     await page.evaluate(()=>{
       Object.assign(DB,{selectedMonth:12,selectedYear:2026,
         stockRows:[{id:'test-row',year:2026,month:12,tSales:230,profit:70,uCost:25,rStock:8}],
-        kpiHistory:[{year:2026,month:11,totalSales:1300,gross:400,net:300,expenses:100,cashBuckets:55555,confirmedClosing:true}],
+        kpiHistory:[...DB.kpiHistory,{year:2026,month:11,totalSales:1300,gross:400,net:300,expenses:100,cashBuckets:55555,confirmedClosing:true}],
         expenses:[{date:'2026-12-25',amount:20}],cashBalances:{'Cash in Hand':50,'Test wallet':200},
         debtors:[{id:'D',balance:90}],creditors:[{id:'C',balance:60}],depositors:[{id:'P',balance:20}]});
+      // Keep the established closing history. Seed custom wallets and IDs
+      // before the baseline so unrelated startup jobs have no changes to save.
+      window.ZEZMSConfirmedJulySnapshot.apply();
+      ZEZMS.cashWallets.ensureRegistry();
+      ZEZMS.cloudSync._test.ensureSyncIds(DB);
       ZEZMS.db.save(DB_KEY,DB);
       ZEZMS.cloudSync._test.configureReceiptPaymentTest('MAIN',false);
       nav('financial-statement');
@@ -1074,6 +1079,7 @@ test('Financial statement selects an independent month, keeps current balances a
     assert.ok(await ui.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     const evidence=()=>page.evaluate(()=>JSON.stringify([DB,localStorage.getItem(DB_KEY),ZEZMS.cloudSync.getOutbox(),ZEZMS.cloudSync.getState().cursor]));
     const before=await evidence();
+    assert.deepEqual((await snapshot(page)).outbox,[]);
     await page.locator('#fsMonth').selectOption('2026-11');
     const text=await ui.innerText();
     for(const item of ['1,300.00','900.00','400.00','100.00','300.00','250.00','200.00','90.00','60.00','20.00','460.00'])assert.ok(text.includes(item),item);
