@@ -9,21 +9,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [touch, webkit, sync, checks]
+        suite: [checks, sync, upgrade, durability, webkit]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 6a705b8021c8fd437f1aa65e8c71f615d669b31e
+          ref: fce123ba2e64118b1fd337f403bb02eee3329637
           fetch-depth: 0
           persist-credentials: false
       - name: Verify the exact release and scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^{tree})" = "7773a0a7d8360b413adcd0d92bdba8c30ebc865f"
+          test "$(git rev-parse HEAD^{tree})" = "af0c1dd24154d3780b3f3ddb4d3c02f07f75b4cb"
           git diff --check 3a1550c8a6c85aae0190df36b50cdcee53b9c773 HEAD
-          git diff --name-only 3a1550c8a6c85aae0190df36b50cdcee53b9c773 HEAD | diff -u <(printf '%s\n' DAILY_BARCODE_UPDATE.html index.html sw.js tests/prelogin-release.test.cjs tests/receipt-payment.browser.cjs tests/webkit-storage.test.cjs tools/build-pr11-delivery.cjs tools/price-adj-touch-transform.cjs tools/sync-statements-transform.cjs) -
+          git diff --name-only 3a1550c8a6c85aae0190df36b50cdcee53b9c773 HEAD | diff -u <(printf '%s\n' DAILY_BARCODE_UPDATE.html index.html sw.js tests/pr11-cache-delivery.browser.cjs tests/prelogin-release.test.cjs tests/receipt-payment.browser.cjs tests/webkit-storage.test.cjs tools/build-pr11-delivery.cjs tools/price-adj-touch-transform.cjs tools/sync-statements-transform.cjs) -
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
