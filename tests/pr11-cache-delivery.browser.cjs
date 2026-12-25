@@ -35,16 +35,26 @@ async function waitForAsync(page,predicate,arg,timeout){
   while(Date.now()<deadline){if(await page.evaluate(predicate,arg))return;await new Promise(resolve=>setTimeout(resolve,100));}
   assert.fail('Asynchronous delivery evidence did not become true within '+timeout+'ms');
 }
-async function apis(page){return page.evaluate(async ({depositNavigationItem,bnplEdits})=>{
+async function apis(page){return page.evaluate(async ({depositNavigationItem,bnplEdits,statementEdits})=>{
   let source=document.querySelector('script[data-zezms-navigation-v3101-r68e]')?.textContent;
   if(!source)throw Error('Installed navigation source is missing');
+  // Verify the complete added route before checking the original navigation digest.
+  if (document.querySelector('meta[name="zezms-delivery"]')?.content === statementEdits.delivery) {
+    if (typeof window.ZEZMS?.financialStatement?.download !== 'function') throw Error('Financial statement API missing');
+    for(const [before,after] of statementEdits.changes) {
+      if(source.split(after).length !== 2) throw Error('Unexpected financial statement navigation change');
+      source=source.replace(after,()=>before);
+    }
+  }
   for(const [before,after] of bnplEdits) source=source.replace(after,()=>before);
   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(source.replace(depositNavigationItem,'').replace(/\r\n/g,'\n').trim()));
   return {navigation:[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join(''),
     management:typeof ZEZMS.managementIntelligence.viewHTML==='function'&&typeof ZEZMS.managementIntelligence.viewDashboardHTML==='function',
     velocity:typeof ZEZMS.stockVelocity.clearPlanningSnapshot==='function',delivery:document.querySelector('meta[name="zezms-delivery"]')?.content||null,
     cloudSdk:typeof window.supabase?.createClient==='function',staffReview:typeof window.ZEZMS?.cloudSync?.staffDirectoryReview?.action==='function',tablePages:ZEZMS.tablePages?.size===50,receiptLookup:typeof ZEZMS.ownerMaintenance?.receiptEditLookup==='function'};
-},{depositNavigationItem:require('../tools/deposits-transform.cjs').navigationItem,bnplEdits:require('../tools/bnpl-undertaking-transform.cjs').edits()});}
+},{statementEdits:{delivery:delivery.DELIVERY,changes:require('../tools/sync-statements-transform.cjs').edits()
+  .filter(([,after])=>after.includes('financial-statement')||after.includes('function installFinancialStatement()')).reverse()},
+  depositNavigationItem:require('../tools/deposits-transform.cjs').navigationItem,bnplEdits:require('../tools/bnpl-undertaking-transform.cjs').edits()});}
 async function workerProof(page,which='active'){return page.evaluate(which=>new Promise(async(resolve,reject)=>{
   const r=await navigator.serviceWorker.getRegistration(),worker=which==='controller'?navigator.serviceWorker.controller:r?.[which];
   if(!worker)return reject(Error('No '+which+' worker'));
