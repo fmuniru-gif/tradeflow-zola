@@ -33,6 +33,25 @@ jobs:
 
           suite="${{ matrix.suite }}"
           if [ "$suite" = baseline ]; then git checkout --detach a85d5b952bb94f6288a46058ed1d346701d18230; fi
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('tests/receipt-payment.browser.cjs')
+          s=p.read_text()
+          s=s.replace("    await seedSale(page,'MAIN',true);", """    await page.evaluate(()=>{
+                window.traces=[];
+                const log=(event)=>traces.push([Math.round(performance.now()),event,document.getElementById('posCust')?.value,document.getElementById('posAmountPaid')?.value,cart.length,document.getElementById('toasts')?.innerText,DB.receipts.length]);
+                const run=window.render;
+                window.render=function(){
+                  log((new Error()).stack.split('\\n').slice(2,5).join(' '));
+                  return run.apply(this,arguments);
+                };
+                for(let ev of ['click','input','pointerdown','pointerup','change'])document.addEventListener(ev,e=>log(ev+':'+e.target.id+':'+e.target.tagName),true);
+              });
+              await seedSale(page,'MAIN',true);""",1)
+          s=s.replace("    const saved=await saleEvidence(page);","""    const saved=await saleEvidence(page);
+              if(saved.receipts[0]?.amountPaid!==250)console.log('DIAG',await page.evaluate(()=>JSON.stringify([traces,cart._paid,cart._cust,$('toasts')?.innerText,DB.receipts.length])));""",1)
+          p.write_text(s)
+          PY
           engine=0
           case "$suite" in
             touch) set -- '--test-name-pattern=Sale.Out.price.adjustment|Financial.statement|Automatic.upload' tests/receipt-payment.browser.cjs ;;
@@ -53,7 +72,7 @@ jobs:
             command -v pdftotext >/dev/null || (sudo apt-get update -q && sudo apt-get install -y poppler-utils)
           fi
           failed=0
-          for run in 1 2 3 4 5; do
+          for run in 1 2 3 4 5 6 7 8 9 10; do
           echo "Receipt run $run"
           sudo unshare --net -- bash -c '
             set -euo pipefail
@@ -62,4 +81,4 @@ jobs:
           ' bash "$(id -u)" "$(id -g)" "$PATH" "$RUNNER_TEMP" "$engine" "$@" || failed=1
           done
           test "$failed" = 0
-          git diff --exit-code
+          git diff --exit-code -- ':!tests/receipt-payment.browser.cjs'
