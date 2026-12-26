@@ -52,7 +52,7 @@ async function apis(page){return page.evaluate(async ({depositNavigationItem,bnp
     management:typeof ZEZMS.managementIntelligence.viewHTML==='function'&&typeof ZEZMS.managementIntelligence.viewDashboardHTML==='function',
     velocity:typeof ZEZMS.stockVelocity.clearPlanningSnapshot==='function',delivery:document.querySelector('meta[name="zezms-delivery"]')?.content||null,
     cloudSdk:typeof window.supabase?.createClient==='function',staffReview:typeof window.ZEZMS?.cloudSync?.staffDirectoryReview?.action==='function',tablePages:ZEZMS.tablePages?.size===50,receiptLookup:typeof ZEZMS.ownerMaintenance?.receiptEditLookup==='function'};
-},{statementEdits:{delivery:delivery.DELIVERY,changes:require('../tools/annual-statements-transform.cjs').edits().reverse().concat(require('../tools/sync-statements-transform.cjs').edits()
+},{statementEdits:{delivery:delivery.DELIVERY,changes:require('../tools/annual-statements-transform.cjs').navigationEdits().reverse().concat(require('../tools/sync-statements-transform.cjs').edits()
   .filter(([,after])=>after.includes('financial-statement')||after.includes('function installFinancialStatement()')).reverse())},
   depositNavigationItem:require('../tools/deposits-transform.cjs').navigationItem,bnplEdits:require('../tools/bnpl-undertaking-transform.cjs').edits()});}
 async function workerProof(page,which='active'){return page.evaluate(which=>new Promise(async(resolve,reject)=>{

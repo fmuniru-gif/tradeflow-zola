@@ -1,7 +1,7 @@
 /* ZEZMS Owner Edition v3.31.19 - Deterministic Device Control r70P.
    Cache rotation is deliberately limited to application-shell assets. */
-const CACHE = 'zezms-pr11-delivery-20261026-7c27809461f3e030';
-const PATCHED_INDEX_CACHE = 'zezms-pr11-patched-3ab36136b644049a';
+const CACHE = 'zezms-pr11-delivery-20261026-38b9251733e2b511';
+const PATCHED_INDEX_CACHE = 'zezms-pr11-patched-f9f961a88e659942';
 const ASSETS = [
   './',
   './index.html',
@@ -139,8 +139,8 @@ const CRITICAL_ASSETS = ['./', './index.html', './manifest.json',
 const DELIVERY = '20261226-annual-accounts-r1';
 // PR11_VERIFIED_ASSETS_BEGIN
 const VERIFIED_ASSETS = Object.freeze({
-  "./": "21d558654b29cb82eef498ca0c7fa143d29f5adc82400ea068c1839762c2359e",
-  "./index.html": "21d558654b29cb82eef498ca0c7fa143d29f5adc82400ea068c1839762c2359e",
+  "./": "33a5b6b59ca96fc27ad1ed25c70c3b0a11d9acedcea65ec4e956d79d0529bc09",
+  "./index.html": "33a5b6b59ca96fc27ad1ed25c70c3b0a11d9acedcea65ec4e956d79d0529bc09",
   "./manifest.json": "65e7cbf3b2ecb6af102b97db4d778fa4f2cef9b82a612d6b64bcdb30e62e60be",
   "./assets/zez-document-watermark.jpg": "c477963932d6d765d0c2678b701d90aabfe9202ec486d68c2acb1f341b12c695",
   "./js/app.js?v=20260812-portfolio-signals-r39": "5c15ae89298b09c88b88672d2e1262572ea478f68c64b92d0643518b736c5162",

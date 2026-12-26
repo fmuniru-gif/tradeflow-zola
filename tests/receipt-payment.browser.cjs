@@ -24,6 +24,11 @@ const hook=`    _test: {
       },
       buildOperation:`;
 let source=d.assembledShell(d.assetBytes('index.html').toString());assert.equal(source.split(marker).length,2);source=source.replace(marker,hook);
+// Expose the same boot callback for a deterministic pointer-down race test.
+// The original timer, receipt flow and refresh callback stay intact.
+const cardTimer='setTimeout(initialize,500);';
+assert.equal(source.split(cardTimer).length,2);
+source=source.replace(cardTimer,'window.syntheticDeviceCardRefresh=initialize;'+cardTimer);
 const server=http.createServer((req,res)=>{const name=new URL(req.url,'http://local').pathname.slice(1)||'payment-test.html';if(name==='payment-test.html'){res.setHeader('Content-Type','text/html');return res.end(source);}const file=path.resolve(root,name);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)){res.writeHead(404);return res.end();}res.setHeader('Content-Type',name.endsWith('.js')?'application/javascript':name.endsWith('.jpg')?'image/jpeg':'application/octet-stream');res.end(fs.readFileSync(file));});
 after(async()=>{if(browser)await browser.close();if(server.listening)await new Promise(r=>server.close(r));});
 function backend({race=false,loseAck=false,offline=false,reject=false}={}){
@@ -1228,5 +1233,27 @@ test('Financial statement locks a balanced past year with comparatives and detec
     await press('refresh');
     await modal.getByText(/records have changed since closing/).waitFor();
     assert.ok(await modal.getByText('Download draft PDF').isVisible());
+  }finally{await context.close();}
+});
+
+test('Desktop checkout keeps its active form when the scheduled device card refresh lands during Save Receipt',async()=>{
+  const {page,context}=await fixture(backend());
+  try{
+    await seedSale(page,'MAIN',true);
+    await enterKettle(page,250);
+    await page.evaluate(()=>{
+      const field=document.getElementById('posAmountPaid');
+      if(document.documentElement.classList.contains('zezms-phone-layout'))throw Error('Expected desktop checkout');
+      document.getElementById('saleReceiptActions').addEventListener('pointerdown',()=>{
+        window.syntheticDeviceCardRefresh();
+        window.syntheticFieldStayed=field===document.getElementById('posAmountPaid');
+      },{once:true});
+    });
+    await page.getByRole('button',{name:'Save Receipt',exact:true}).click();
+    assert.equal(await page.evaluate(()=>window.syntheticFieldStayed),true,'device initialization must leave the active checkout mounted');
+    const state=await saleEvidence(page);
+    assert.equal(state.receipts.length,1);
+    assert.equal(state.receipts[0].amountPaid,250);
+    assert.equal(state.debt,150);
   }finally{await context.close();}
 });

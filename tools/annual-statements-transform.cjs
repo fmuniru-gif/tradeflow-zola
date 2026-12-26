@@ -400,7 +400,7 @@ function installAnnual(L,outputs,allowed) {
   return ()=>openBooks().catch(e=>toast(e.message,'err'));
 }
 
-function edits(){
+function navigationEdits(){
   const tail="    return '<div id=\"financialStatement\"><style>' +";
   const api='  ZEZMS.financialStatement = Object.freeze({allowed,viewHTML,choose,download});';
   const start='  function viewHTML() {\n    if (!allowed()) return \'\';\n    let r;\n    try { r = read(chosen); }';
@@ -413,15 +413,21 @@ function edits(){
     [api,'  const annual = ('+installAnnual.toString()+')(('+annualLedger.toString()+')(),'+annualExports.toString()+',allowed);\n'+api.replace('choose,download','choose,download,annual')]
   ];
 }
+function edits(){
+  // The same auxiliary refreshes that discard a phone draft can also
+  // detach the desktop payment input or Save button between input events.
+  return [...navigationEdits(),["!document.querySelector('html.zezms-phone-layout #viewRoot #posPriceUnlock')",
+    "!document.querySelector('#viewRoot #posPriceUnlock')",6]];
+}
 function transformAnnual(html,changes){
-  for(const [before,after] of changes){
+  for(const [before,after,count=1] of changes){
     const parts=html.split(before);
-    if(parts.length!==2)throw Error('Unexpected annual accounts anchor '+before.slice(0,65));
+    if(parts.length!==count+1)throw Error('Unexpected annual accounts anchor '+before.slice(0,65));
     html=parts.join(after);
   }
   return html;
 }
 function withoutAnnual(html){
-  return html.includes('function installAnnual(')?transformAnnual(html,edits().reverse().map(([a,b])=>[b,a])):html;
+  return html.includes('function installAnnual(')?transformAnnual(html,edits().reverse().map(([a,b,n])=>[b,a,n])):html;
 }
-module.exports={edits,transformAnnual,withoutAnnual};
+module.exports={edits,navigationEdits,transformAnnual,withoutAnnual};
