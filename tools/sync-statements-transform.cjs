@@ -290,6 +290,7 @@ function transformSyncStatements(html, changes) {
   return html;
 }
 function withoutSyncStatements(html) {
+  html=require('./annual-statements-transform.cjs').withoutAnnual(html);
   if (!html.includes('function installOutboxWake()')) return html;
   return transformSyncStatements(html, edits().reverse().map(([from,to])=>[to,from]));
 }

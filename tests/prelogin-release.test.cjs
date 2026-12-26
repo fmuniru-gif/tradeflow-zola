@@ -75,6 +75,7 @@ test('unrelated embedded business and protocol modules remain unchanged',()=>{
     'tools/save-receipt-transform.cjs','tests/save-receipt.test.cjs',
     'tools/webkit-storage-transform.cjs','tests/webkit-storage.test.cjs',
     'tools/price-adj-touch-transform.cjs','tools/sync-statements-transform.cjs',
+    'tools/annual-statements-transform.cjs','tools/annual-ledger.cjs','tools/annual-exports.cjs','tests/annual-ledger.test.cjs','docs/annual-accounts.md',
     'tools/cedi-symbol-transform.cjs','tests/cedi-symbol.test.cjs',
     'js/daily-profit-barcodes.js','tools/daily-barcode-transform.cjs','DAILY_BARCODE_UPDATE.html','vendor/zxing-browser-0.1.5.min.js','vendor/zxing-browser-0.1.5.LICENSE','vendor/zxing-library.LICENSE','tests/fixtures/ean13-5901234123457.png','tests/daily-barcodes.test.cjs','tests/daily-barcodes.browser.cjs','.github/workflows/daily-barcodes-review.yml','docs/daily-profit-barcodes.md',
     'js/tv-trade-ins.js','tools/tv-trade-in-transform.cjs','TV_TRADE_IN_UPDATE.html','tests/tv-trade-ins.test.cjs','tests/tv-trade-ins.browser.cjs','docs/tv-trade-ins.md','.github/workflows/tv-trade-in-review.yml',

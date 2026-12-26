@@ -1114,3 +1114,55 @@ test('Financial statement refuses a Manager even with a direct route',async()=>{
     }),false);
   } finally {await context.close();}
 });
+
+test('Financial statement annual workspace saves locally, reopens, reverses and exports without changing trading or sync',async()=>{
+  const cloud=backend(), {page,context}=await fixture(cloud,'MAIN','OWNER',true,{viewport:{width:370,height:800},isMobile:true,hasTouch:true});
+  try{
+    await page.evaluate(()=>nav('financial-statement'));
+    const evidence=()=>page.evaluate(()=>JSON.stringify([DB,localStorage.getItem(DB_KEY),ZEZMS.cloudSync.getOutbox(),ZEZMS.cloudSync.getState().cursor]));
+    const original=await evidence();
+    const modal=page.locator('#tfAnnual');
+    const press=async a=>{await modal.locator('[data-action="'+a+'"]').click();};
+    const next=async (i,name)=>{await press('page-'+i);await modal.locator('h2').filter({hasText:name}).waitFor();};
+    await page.locator('#fsAnnual').click();
+    await modal.locator('h2').waitFor();
+    assert.match(await modal.innerText(),/12 months/);
+    assert.ok(await modal.locator('[data-action="lock"]').isDisabled());
+    assert.ok(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth+2));
+    await next(1,'Setup');
+    await modal.locator('[name="profile"]').selectOption('Sole proprietorship');
+    await modal.locator('[name="reviewed"]').fill('Example <review>');
+    await press('save');
+    await modal.locator('#ay-msg').filter({hasText:'Setup saved'}).waitFor();
+    await next(5,'Journals');
+    await modal.locator('[name="value"]').fill('135.12');
+    await modal.locator('[name="memo"]').fill('New capital');
+    await press('add');
+    await modal.locator('[data-action="reverse-0"]').waitFor();
+    page.once('dialog',d=>d.accept());
+    await press('reverse-0');
+    await modal.locator('#ay-msg').filter({hasText:'Reversed'}).waitFor();
+    await next(6,'Ledger');
+    assert.match(await modal.innerText(),/135\.12/);
+    await press('exit');
+    await page.locator('#fsAnnual').click();
+    await modal.locator('h2').waitFor();
+    await next(1,'Setup');
+    assert.equal(await modal.locator('[name="reviewed"]').inputValue(),'Example <review>');
+    await next(0,'Overview');
+    for(const key of ['pdf','excel','backup']){
+      const pending=page.waitForEvent('download');
+      await press(key);
+      const f=await pending,buf=fs.readFileSync(await f.path());
+      if(key==='pdf'){
+        const plain=require('node:child_process').execFileSync('pdftotext',['-layout','-','-'],{input:buf}).toString();
+        for(const item of ['DRAFT','Statement of financial position','Statement of cash flows','Accounting policies and notes','Unavailable'])assert.ok(plain.includes(item),item);
+      }else if(key==='excel'){
+        assert.equal(buf.toString('ascii',0,2),'PK');
+        assert.ok(buf.includes(Buffer.from('General ledger')));
+      }else assert.ok(Object.values(JSON.parse(buf).years)[0].entries.length===2);
+    }
+    assert.equal(await evidence(),original);
+    assert.equal(cloud.calls.length,0);
+  }finally{await context.close();}
+});

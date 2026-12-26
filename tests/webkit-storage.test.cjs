@@ -40,7 +40,11 @@ test('reversing storage edits reproduces the prior verified app, including the o
   const d=require('../tools/build-pr11-delivery.cjs');
   const {withoutPriceAdjTouch,transformPriceAdjTouch,edits:touchEdits}=require('../tools/price-adj-touch-transform.cjs');
   const {edits:changes,transformSyncStatements,withoutSyncStatements}=require('../tools/sync-statements-transform.cjs');
-  const deployed=d.assembledShell(d.assetBytes('index.html').toString());
+  const {transformAnnual,edits:annual,withoutAnnual}=require('../tools/annual-statements-transform.cjs');
+  const updated=d.assembledShell(d.assetBytes('index.html').toString());
+  const deployed=withoutAnnual(updated);
+  assert.equal(d.sha(deployed.replace(d.DELIVERY,'20261225-sync-statements-r1')),'c5d6219da4c0834b2e5328cce538f34b8e74d0b318879f8c538031c80abfce39');
+  assert.ok(transformAnnual(deployed,annual())===updated);
   const current=withoutSyncStatements(deployed);
   assert.equal(d.sha(current.replace(d.DELIVERY,'20261224-price-adj-touch-r1')),'fa9d9facebb10bef406f82db3f9cdcc2b7beb22fa797e8c96e3145f980b811be');
   assert.ok(transformSyncStatements(current,changes())===deployed);
