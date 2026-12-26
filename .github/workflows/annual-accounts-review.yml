@@ -1,4 +1,4 @@
-name: Compare the existing discounted checkout in isolation
+name: Verify TradeFlow annual accounts
 on:
   push:
     branches: [review/annual-accounts-20261226]
@@ -9,19 +9,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [baseline, candidate]
+        suite: [checks, sync, upgrade, durability, webkit]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 7128789e45d80fc3fd2ca9209082998e008532da
+          ref: bd1dcebf2ea11f562715a02386f6c121ccf4d67a
           fetch-depth: 0
           persist-credentials: false
       - name: Verify the exact release and scope
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^{tree})" = "aa29ac988b25f224531fb600635f5c85794943ea"
+          test "$(git rev-parse HEAD^{tree})" = "f21da6669438c36723cacae7f3cdad511cde91c3"
           git diff --check a85d5b952bb94f6288a46058ed1d346701d18230 HEAD
           git diff --name-only a85d5b952bb94f6288a46058ed1d346701d18230 HEAD | diff -u <(printf '%s\n' DAILY_BARCODE_UPDATE.html docs/annual-accounts.md index.html sw.js tests/annual-ledger.test.cjs tests/pr11-cache-delivery.browser.cjs tests/prelogin-release.test.cjs tests/receipt-payment.browser.cjs tests/webkit-storage.test.cjs tools/annual-exports.cjs tools/annual-ledger.cjs tools/annual-statements-transform.cjs tools/build-pr11-delivery.cjs tools/sync-statements-transform.cjs) -
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -30,28 +30,8 @@ jobs:
       - name: Run isolated sync and management report checks
         run: |
           set -euo pipefail
-
+          node tools/build-pr11-delivery.cjs --check
           suite="${{ matrix.suite }}"
-          if [ "$suite" = baseline ]; then git checkout --detach a85d5b952bb94f6288a46058ed1d346701d18230; fi
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path('tests/receipt-payment.browser.cjs')
-          s=p.read_text()
-          s=s.replace("    await seedSale(page,'MAIN',true);", """    await page.evaluate(()=>{
-                window.traces=[];
-                const log=(event)=>traces.push([Math.round(performance.now()),event,document.getElementById('posCust')?.value,document.getElementById('posAmountPaid')?.value,cart.length,document.getElementById('toasts')?.innerText,DB.receipts.length]);
-                const run=window.render;
-                window.render=function(){
-                  log((new Error()).stack.split('\\n').slice(2,5).join(' '));
-                  return run.apply(this,arguments);
-                };
-                for(let ev of ['click','input','pointerdown','pointerup','change'])document.addEventListener(ev,e=>log(ev+':'+e.target.id+':'+e.target.tagName),true);
-              });
-              await seedSale(page,'MAIN',true);""",1)
-          s=s.replace("    const saved=await saleEvidence(page);","""    const saved=await saleEvidence(page);
-              if(saved.receipts[0]?.amountPaid!==250)console.log('DIAG',await page.evaluate(()=>JSON.stringify([traces,cart._paid,cart._cust,$('toasts')?.innerText,DB.receipts.length])));""",1)
-          p.write_text(s)
-          PY
           engine=0
           case "$suite" in
             touch) set -- '--test-name-pattern=Sale.Out.price.adjustment|Financial.statement|Automatic.upload' tests/receipt-payment.browser.cjs ;;
@@ -61,7 +41,6 @@ jobs:
             durability) set -- tests/sync-durability.browser.cjs ;;
             upgrade) set -- tests/pr11-cache-delivery.browser.cjs ;;
           esac
-          set -- '--test-name-pattern=Save Receipt records one discounted credit sale' tests/receipt-payment.browser.cjs
           npm install --prefix "$RUNNER_TEMP/deps" --ignore-scripts --no-audit --no-fund playwright@1.56.0
           mkdir -p "$RUNNER_TEMP/isolated"
           export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/browsers"
@@ -71,14 +50,9 @@ jobs:
           if [[ "$suite" =~ ^(sync|touch|webkit|checks)$ ]]; then
             command -v pdftotext >/dev/null || (sudo apt-get update -q && sudo apt-get install -y poppler-utils)
           fi
-          failed=0
-          for run in 1 2 3 4 5 6 7 8 9 10; do
-          echo "Receipt run $run"
           sudo unshare --net -- bash -c '
             set -euo pipefail
             ip link set lo up
             exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs env -i PATH="$3" HOME="$4/isolated" LANG=C.UTF-8 CHROME_PATH=/usr/bin/google-chrome PLAYWRIGHT_CORE_PATH="$4/deps/node_modules/playwright-core" PLAYWRIGHT_BROWSERS_PATH="$4/browsers" TRADEFLOW_WEBKIT="$5" node --test --test-reporter=tap --test-concurrency=3 "${@:6}"
-          ' bash "$(id -u)" "$(id -g)" "$PATH" "$RUNNER_TEMP" "$engine" "$@" || failed=1
-          done
-          test "$failed" = 0
-          git diff --exit-code -- ':!tests/receipt-payment.browser.cjs'
+          ' bash "$(id -u)" "$(id -g)" "$PATH" "$RUNNER_TEMP" "$engine" "$@"
+          git diff --exit-code
