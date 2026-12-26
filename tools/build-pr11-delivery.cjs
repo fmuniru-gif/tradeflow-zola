@@ -33,7 +33,8 @@ const {edits:saveReceiptEdits,transformSaveReceipt}=require('./save-receipt-tran
 const {edits:webkitStorageEdits,transformWebkitStorage}=require('./webkit-storage-transform.cjs');
 const {edits:priceAdjTouchEdits,transformPriceAdjTouch}=require('./price-adj-touch-transform.cjs');
 const {edits:syncStatementsEdits,transformSyncStatements}=require('./sync-statements-transform.cjs');
-const DELIVERY='20261225-sync-statements-r1';
+const {edits:annualEdits,transformAnnual}=require('./annual-statements-transform.cjs');
+const DELIVERY='20261226-annual-accounts-r1';
 const assetMemo=new Map();
 const coupledModules=Object.fromEntries(['management-intelligence-v380.js','stock-velocity-v390.js','remaining-tabs-presentation.js','main-table-pages.js','owner-maintenance-v373.js','bootstrap-startup-guard.js','auto-month-rollover-bootstrap-guard.js','pdf-export.js','invoice-waybill.js','print-readiness-v3120.js','direct-print-bridge-v3121.js','document-branding.js','print-website-qr.js','receipt-payment-core.js','receipt-payments.js','sync-resilience.js','desktop-presentation.js','commercial-foundation.js','device-cards.js','idle-session.js','tv-trade-ins.js','daily-profit-barcodes.js','device-sign-in.js','supabase-js-2.112.1.js','staff-directory-review-core.js','staff-directory-review-runtime.js','camon17p-kpi-review-r70w.js','paired-directory-review-core.js','paired-directory-review-runtime.js','sync-durability.js','sync-durability-runtime.js','dbservice.js','stock-corrections-v3150.js','deposits.js','deposit-checkout.js','bnpl-undertaking.js','institutional-undertaking.js',...cediReports].map(file=>[file,assetBytes('js/'+file).toString('base64')]));
 const oldConstants='  const PATCH_CACHE="zezms-ui-stock-review-patched-v1";\n  const PATCH_KEY=new Request(location.origin+location.pathname+\'?__zezms_r67i_patched=\'+RELEASE);';
@@ -177,6 +178,9 @@ const versions=`    // PR11_DELIVERY_URLS_BEGIN
     // SYNC_STATEMENTS_DELIVERY_BEGIN
     output=(${transformSyncStatements.toString()})(output,${JSON.stringify(syncStatementsEdits()).replace(/<\/script/gi,'<\\/script')});
     // SYNC_STATEMENTS_DELIVERY_END
+    // ANNUAL_DELIVERY_BEGIN
+    output=(${transformAnnual.toString()})(output,${JSON.stringify(annualEdits()).replace(/<\/script/gi,'<\\/script')});
+    // ANNUAL_DELIVERY_END
     output=output.replace('</head>','<meta name="zezms-delivery" content="'+DELIVERY+'"></head>');
     // PR11_DELIVERY_URLS_END
 `;
@@ -218,6 +222,7 @@ function assembledShell(shell,options={}){
   shell=normalized(shell);
   const first=shell.indexOf('<script>')+8,last=shell.lastIndexOf('</script>');
   let script=shell.slice(first,last);
+  if(Object.keys(options).some(key=>key.startsWith('without')&&options[key]))script=script.replace(/    \/\/ ANNUAL_DELIVERY_BEGIN[\s\S]*?    \/\/ ANNUAL_DELIVERY_END\n/,'');
   if(Object.keys(options).some(key=>key.startsWith('without')&&options[key]))script=script.replace(/    \/\/ SYNC_STATEMENTS_DELIVERY_BEGIN[\s\S]*?    \/\/ SYNC_STATEMENTS_DELIVERY_END\n/,'');
   if(Object.keys(options).some(key=>key.startsWith('without')&&options[key]))script=script.replace(/    \/\/ PRICE_ADJ_TOUCH_DELIVERY_BEGIN[\s\S]*?    \/\/ PRICE_ADJ_TOUCH_DELIVERY_END\n/,'');
   if(Object.keys(options).some(key=>key.startsWith('without')&&options[key]))script=script.replace(/    \/\/ WEBKIT_STORAGE_DELIVERY_BEGIN[\s\S]*?    \/\/ WEBKIT_STORAGE_DELIVERY_END\n/,'');

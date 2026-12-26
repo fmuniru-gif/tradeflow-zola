@@ -24,6 +24,11 @@ const hook=`    _test: {
       },
       buildOperation:`;
 let source=d.assembledShell(d.assetBytes('index.html').toString());assert.equal(source.split(marker).length,2);source=source.replace(marker,hook);
+// Expose the same boot callback for a deterministic pointer-down race test.
+// The original timer, receipt flow and refresh callback stay intact.
+const cardTimer='setTimeout(initialize,500);';
+assert.equal(source.split(cardTimer).length,2);
+source=source.replace(cardTimer,'window.syntheticDeviceCardRefresh=initialize;'+cardTimer);
 const server=http.createServer((req,res)=>{const name=new URL(req.url,'http://local').pathname.slice(1)||'payment-test.html';if(name==='payment-test.html'){res.setHeader('Content-Type','text/html');return res.end(source);}const file=path.resolve(root,name);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)){res.writeHead(404);return res.end();}res.setHeader('Content-Type',name.endsWith('.js')?'application/javascript':name.endsWith('.jpg')?'image/jpeg':'application/octet-stream');res.end(fs.readFileSync(file));});
 after(async()=>{if(browser)await browser.close();if(server.listening)await new Promise(r=>server.close(r));});
 function backend({race=false,loseAck=false,offline=false,reject=false}={}){
@@ -1113,4 +1118,142 @@ test('Financial statement refuses a Manager even with a direct route',async()=>{
         !!document.getElementById('fsDownload') || ZEZMS.staffAuth.canView('financial-statement');
     }),false);
   } finally {await context.close();}
+});
+
+test('Financial statement annual workspace saves locally, reopens, reverses and exports without changing trading or sync',async()=>{
+  const cloud=backend(), {page,context}=await fixture(cloud,'MAIN','OWNER',true,{viewport:{width:370,height:800},isMobile:true,hasTouch:true});
+  try{
+    // Establish default wallet keys before taking the snapshot, as on Main.
+    await page.evaluate(()=>{
+      ZEZMS.cashWallets.ensureRegistry();
+      ZEZMS.cloudSync._test.ensureSyncIds(DB);
+      ZEZMS.db.save(DB_KEY,DB);
+      ZEZMS.cloudSync._test.configureReceiptPaymentTest('MAIN',false);
+      nav('financial-statement');
+    });
+    const evidence=()=>page.evaluate(()=>JSON.stringify([DB,localStorage.getItem(DB_KEY),ZEZMS.cloudSync.getOutbox(),ZEZMS.cloudSync.getState().cursor]));
+    const original=await evidence();
+    const modal=page.locator('#tfAnnual');
+    const press=async a=>{await modal.locator('[data-action="'+a+'"]').click();};
+    const next=async (i,name)=>{await press('page-'+i);await modal.locator('h2').filter({hasText:name}).waitFor();};
+    await page.locator('#fsAnnual').click();
+    await modal.locator('h2').waitFor();
+    assert.match(await modal.innerText(),/12 months/);
+    assert.ok(await modal.locator('[data-action="lock"]').isDisabled());
+    assert.ok(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth+2));
+    await next(1,'Setup');
+    await modal.locator('[name="profile"]').selectOption('Sole proprietorship');
+    await modal.locator('[name="reviewed"]').fill('Example <review>');
+    await press('save');
+    await modal.locator('#ay-msg').filter({hasText:'Setup saved'}).waitFor();
+    await next(5,'Journals');
+    await modal.locator('[name="value"]').fill('135.12');
+    await modal.locator('[name="memo"]').fill('New capital');
+    await press('add');
+    await modal.locator('[data-action="reverse-0"]').waitFor();
+    page.once('dialog',d=>d.accept());
+    await press('reverse-0');
+    await modal.locator('#ay-msg').filter({hasText:'Reversed'}).waitFor();
+    await next(6,'Ledger');
+    assert.match(await modal.innerText(),/135\.12/);
+    await press('exit');
+    await page.locator('#fsAnnual').click();
+    await modal.locator('h2').waitFor();
+    await next(1,'Setup');
+    assert.equal(await modal.locator('[name="reviewed"]').inputValue(),'Example <review>');
+    await next(0,'Overview');
+    for(const key of ['pdf','excel','backup']){
+      const pending=page.waitForEvent('download');
+      await press(key);
+      const f=await pending,buf=fs.readFileSync(await f.path());
+      if(key==='pdf'){
+        const plain=require('node:child_process').execFileSync('pdftotext',['-layout','-','-'],{input:buf}).toString();
+        for(const item of ['DRAFT','Statement of financial position','Statement of cash flows','Accounting policies and notes','Unavailable'])assert.ok(plain.includes(item),item);
+      }else if(key==='excel'){
+        assert.equal(buf.toString('ascii',0,2),'PK');
+        assert.ok(buf.includes(Buffer.from('General ledger')));
+      }else assert.ok(Object.values(JSON.parse(buf).years)[0].entries.length===2);
+    }
+    assert.equal(await evidence(),original);
+    assert.equal(cloud.calls.length,0);
+  }finally{await context.close();}
+});
+
+test('Financial statement locks a balanced past year with comparatives and detects a late change',async()=>{
+  const {page,context}=await fixture(backend(),'MAIN','OWNER',true);
+  try{
+    await page.evaluate(()=>{
+      for(const year of [2023,2024])for(let month=1;month<=12;month++)
+        DB.kpiHistory.push({id:'TEST-'+year+'-'+month,year,month,totalSales:100,gross:10,net:10,expenses:0,
+          cashBuckets:(year-2023)*120+month*10,crStock:0,debt:0,creditors:0,deposits:0,snapshotVersion:2});
+      DB.monthRollovers=[{targetYear:2025,targetMonth:1}];
+      DB.stockRows=[{id:'synthetic',year:2025,month:1,tSales:0,profit:0,rStock:0,uCost:10}];
+      ZEZMS.cloudSync._test.ensureSyncIds(DB);ZEZMS.db.save(DB_KEY,DB);
+      nav('financial-statement');
+    });
+    await useLiveFixture(page,'MAIN');
+    const modal=page.locator('#tfAnnual');
+    const press=a=>modal.locator('[data-action="'+a+'"]').click();
+    const save=async(i,text,fill)=>{
+      await press('page-'+i);await modal.locator('h2').filter({hasText:text}).waitFor();
+      await fill();
+      await press('save');await modal.locator('#ay-msg').filter({hasText:'Saved on this browser'}).waitFor();
+    };
+    await page.locator('#fsAnnual').click();
+    for(const year of [2023,2024]){
+      await modal.locator('[name="year"]').selectOption(String(year));
+      await modal.locator('h2').filter({hasText:String(year)}).waitFor();
+      await save(1,'Setup',async()=>{
+        await modal.locator('[name="profile"]').selectOption('Sole proprietorship');
+        await modal.locator('[name="basis"]').selectOption('IFRS for SMEs');
+        await modal.locator('[name="reviewed"]').fill('Synthetic accountant');
+      });
+      await save(2,'Opening balances',async()=>{
+        page.once('dialog',d=>d.accept());
+        await press(year===2023?'zeros':'carry');
+        await page.waitForFunction(()=>document.querySelector('#tfAnnual [name="cash"]').value!=='');
+      });
+      await save(7,'Notes',()=>modal.locator('textarea').evaluateAll(els=>els.forEach(el=>el.value='Example note')));
+      await save(8,'Year-end checks',()=>modal.locator('[type="checkbox"]').evaluateAll(els=>els.forEach(el=>el.checked=true)));
+    }
+    await press('page-0');
+    await modal.locator('h2').filter({hasText:'Overview'}).waitFor();
+    assert.match(await modal.innerText(),/Ready to close/);
+    page.once('dialog',d=>d.accept());await press('lock');
+    await modal.locator('[data-action="reopen"]').waitFor();
+    const pending=page.waitForEvent('download');
+    await press('pdf');
+    const pdf=await pending;assert.match(pdf.suggestedFilename(),/2024_Closed/);
+    const plain=require('node:child_process').execFileSync('pdftotext',['-layout',await pdf.path(),'-']).toString();
+    assert.match(plain,/Closing cash\s+240\.00\s+120\.00/);
+    await page.evaluate(()=>{
+      DB.kpiHistory.find(k=>k.year===2024&&k.month===12).cashBuckets++;
+      ZEZMS.db.save(DB_KEY,DB);
+    });
+    await press('refresh');
+    await modal.getByText(/records have changed since closing/).waitFor();
+    assert.ok(await modal.getByText('Download draft PDF').isVisible());
+  }finally{await context.close();}
+});
+
+test('Desktop checkout keeps its active form when the scheduled device card refresh lands during Save Receipt',async()=>{
+  const {page,context}=await fixture(backend());
+  try{
+    await seedSale(page,'MAIN',true);
+    await enterKettle(page,250);
+    await page.evaluate(()=>{
+      const field=document.getElementById('posAmountPaid');
+      if(document.documentElement.classList.contains('zezms-phone-layout'))throw Error('Expected desktop checkout');
+      document.getElementById('saleReceiptActions').addEventListener('pointerdown',()=>{
+        window.syntheticDeviceCardRefresh();
+        window.syntheticFieldStayed=field===document.getElementById('posAmountPaid');
+      },{once:true});
+    });
+    await page.getByRole('button',{name:'Save Receipt',exact:true}).click();
+    assert.equal(await page.evaluate(()=>window.syntheticFieldStayed),true,'device initialization must leave the active checkout mounted');
+    const state=await saleEvidence(page);
+    assert.equal(state.receipts.length,1);
+    assert.equal(state.receipts[0].amountPaid,250);
+    assert.equal(state.debt,150);
+  }finally{await context.close();}
 });
