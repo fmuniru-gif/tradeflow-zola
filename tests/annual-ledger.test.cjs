@@ -93,3 +93,26 @@ test('receipt level postings are linked once, incomplete allocations fall back t
   r=L.calculate(book,src);
   assert.equal(r.b.sales,300000);assert.equal(r.ledger.filter(a=>a[1]==='Sale SR-1').length,0);
 });
+
+test('Excel workbook has a valid central directory for all sheets and literal user text',async()=>{
+  const {book,src}=sample(),m=L.calculate(book,src);
+  book.setup.name='=1+1 & <example>';
+  const out=require('../tools/annual-exports.cjs').annualExports(L).workbook({book,previous:book,current:m,prior:m,year:2025,issues:[]});
+  const bytes=Buffer.from(await out.arrayBuffer());
+  const end=bytes.length-22;
+  assert.equal(bytes.readUInt32LE(end),0x06054b50);
+  const count=bytes.readUInt16LE(end+10);
+  assert.equal(count,16);
+  let cursor=bytes.readUInt32LE(end+16);
+  for(let i=0;i<count;i++){
+    assert.equal(bytes.readUInt32LE(cursor),0x02014b50);
+    const size=bytes.readUInt16LE(cursor+28);
+    const start=bytes.readUInt32LE(cursor+42);
+    assert.equal(bytes.readUInt32LE(start),0x04034b50);
+    assert.ok(bytes.subarray(cursor+46,cursor+46+size).equals(bytes.subarray(start+30,start+30+size)));
+    cursor+=46+size;
+  }
+  assert.equal(cursor,end);
+  assert.ok(bytes.includes(Buffer.from('<t>=1+1 &amp; &lt;example&gt;</t>')));
+  assert.ok(!bytes.includes(Buffer.from('<f>')));
+});

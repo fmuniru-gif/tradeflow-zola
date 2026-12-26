@@ -1118,7 +1118,14 @@ test('Financial statement refuses a Manager even with a direct route',async()=>{
 test('Financial statement annual workspace saves locally, reopens, reverses and exports without changing trading or sync',async()=>{
   const cloud=backend(), {page,context}=await fixture(cloud,'MAIN','OWNER',true,{viewport:{width:370,height:800},isMobile:true,hasTouch:true});
   try{
-    await page.evaluate(()=>nav('financial-statement'));
+    // Establish default wallet keys before taking the snapshot, as on Main.
+    await page.evaluate(()=>{
+      ZEZMS.cashWallets.ensureRegistry();
+      ZEZMS.cloudSync._test.ensureSyncIds(DB);
+      ZEZMS.db.save(DB_KEY,DB);
+      ZEZMS.cloudSync._test.configureReceiptPaymentTest('MAIN',false);
+      nav('financial-statement');
+    });
     const evidence=()=>page.evaluate(()=>JSON.stringify([DB,localStorage.getItem(DB_KEY),ZEZMS.cloudSync.getOutbox(),ZEZMS.cloudSync.getState().cursor]));
     const original=await evidence();
     const modal=page.locator('#tfAnnual');
@@ -1164,5 +1171,62 @@ test('Financial statement annual workspace saves locally, reopens, reverses and 
     }
     assert.equal(await evidence(),original);
     assert.equal(cloud.calls.length,0);
+  }finally{await context.close();}
+});
+
+test('Financial statement locks a balanced past year with comparatives and detects a late change',async()=>{
+  const {page,context}=await fixture(backend(),'MAIN','OWNER',true);
+  try{
+    await page.evaluate(()=>{
+      for(const year of [2023,2024])for(let month=1;month<=12;month++)
+        DB.kpiHistory.push({id:'TEST-'+year+'-'+month,year,month,totalSales:100,gross:10,net:10,expenses:0,
+          cashBuckets:(year-2023)*120+month*10,crStock:0,debt:0,creditors:0,deposits:0,snapshotVersion:2});
+      DB.monthRollovers=[{targetYear:2025,targetMonth:1}];
+      DB.stockRows=[{id:'synthetic',year:2025,month:1,tSales:0,profit:0,rStock:0,uCost:10}];
+      ZEZMS.cloudSync._test.ensureSyncIds(DB);ZEZMS.db.save(DB_KEY,DB);
+      nav('financial-statement');
+    });
+    await useLiveFixture(page,'MAIN');
+    const modal=page.locator('#tfAnnual');
+    const press=a=>modal.locator('[data-action="'+a+'"]').click();
+    const save=async(i,text,fill)=>{
+      await press('page-'+i);await modal.locator('h2').filter({hasText:text}).waitFor();
+      await fill();
+      await press('save');await modal.locator('#ay-msg').filter({hasText:'Saved on this browser'}).waitFor();
+    };
+    await page.locator('#fsAnnual').click();
+    for(const year of [2023,2024]){
+      await modal.locator('[name="year"]').selectOption(String(year));
+      await modal.locator('h2').filter({hasText:String(year)}).waitFor();
+      await save(1,'Setup',async()=>{
+        await modal.locator('[name="profile"]').selectOption('Sole proprietorship');
+        await modal.locator('[name="basis"]').selectOption('IFRS for SMEs');
+        await modal.locator('[name="reviewed"]').fill('Synthetic accountant');
+      });
+      await save(2,'Opening balances',async()=>{
+        page.once('dialog',d=>d.accept());
+        await press(year===2023?'zeros':'carry');
+        await page.waitForFunction(()=>document.querySelector('#tfAnnual [name="cash"]').value!=='');
+      });
+      await save(7,'Notes',()=>modal.locator('textarea').evaluateAll(els=>els.forEach(el=>el.value='Example note')));
+      await save(8,'Year-end checks',()=>modal.locator('[type="checkbox"]').evaluateAll(els=>els.forEach(el=>el.checked=true)));
+    }
+    await press('page-0');
+    await modal.locator('h2').filter({hasText:'Overview'}).waitFor();
+    assert.match(await modal.innerText(),/Ready to close/);
+    page.once('dialog',d=>d.accept());await press('lock');
+    await modal.locator('[data-action="reopen"]').waitFor();
+    const pending=page.waitForEvent('download');
+    await press('pdf');
+    const pdf=await pending;assert.match(pdf.suggestedFilename(),/2024_Closed/);
+    const plain=require('node:child_process').execFileSync('pdftotext',['-layout',await pdf.path(),'-']).toString();
+    assert.match(plain,/Closing cash\s+240\.00\s+120\.00/);
+    await page.evaluate(()=>{
+      DB.kpiHistory.find(k=>k.year===2024&&k.month===12).cashBuckets++;
+      ZEZMS.db.save(DB_KEY,DB);
+    });
+    await press('refresh');
+    await modal.getByText(/records have changed since closing/).waitFor();
+    assert.ok(await modal.getByText('Download draft PDF').isVisible());
   }finally{await context.close();}
 });

@@ -109,8 +109,8 @@ function annualExports(L) {
     const {year}=r;
     const tabs=[
       ['Review',[[r.book.setup.name||r.company],['Year',String(year)],['Status',caption(r)],['Generated',r.date+' GMT'],
-        ...Object.entries(r.book.setup).map(([k,v])=>[k,String(v)]),...r.issues.map(x=>['Open check',x])]],
-      ...reports.map(([key,title])=>[key,[[title,year+' ₵',(year-1)+' ₵'],...compare(r,key).map(row=>row.slice(0,3))]]),
+        ...Object.entries(r.book.setup).map(([k,v])=>[k,k==='otherNoncash'?v:String(v)]),...r.issues.map(x=>['Open check',x])]],
+      ...reports.map(([key,title])=>[({income:'Profit or loss',position:'Financial position',changes:'Equity',flows:'Cash flows'})[key],[[title,year+' ₵',(year-1)+' ₵'],...compare(r,key).map(row=>row.slice(0,3))]]),
       ['Notes',[['Subject',String(year),String(year-1)],...L.notes.map((n,i)=>[n,r.book.notes[i]||'Pending',r.previous.notes[i]||'Pending'])]],
       ['Monthly',[['Year','Month','Sales','Cost','Expenses','Source'],...[r.current,r.prior].flatMap(m=>m.months.map((v,i)=>[String(m.year),L.labels[i],v.sales,v.cost,v.expenses,v.source]))]],
       ['Trial balance',[['Account','Debit','Credit','Opening balance'],...L.codes.map(k=>[L.names[k],Math.max(0,r.current.raw[k]),Math.max(0,-r.current.raw[k]),r.book.opening[k]??null]),['Total',r.current.dr,r.current.cr]]],
@@ -124,14 +124,20 @@ function annualExports(L) {
     const sheet=i=>'worksheets/sheet'+(i+1)+'.xml';
     const relationships=links=>'<Relationships xmlns="'+ns+'package/2006/relationships">'+links.map(([t,p],i)=>'<Relationship Id="r'+i+'" Type="'+rel+'/'+t+'" Target="'+p+'"/>').join('')+'</Relationships>';
     const files={
-      '[Content_Types].xml':'<Types xmlns="'+ns+'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'+tabs.map((_,i)=>'<Override PartName="/xl/'+sheet(i)+'" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('')+'</Types>',
+      '[Content_Types].xml':'<Types xmlns="'+ns+'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+tabs.map((_,i)=>'<Override PartName="/xl/'+sheet(i)+'" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('')+'</Types>',
       '_rels/.rels':relationships([['officeDocument','xl/workbook.xml']]),
       'xl/workbook.xml':'<workbook xmlns="'+ss+'" xmlns:r="'+rel+'"><sheets>'+tabs.map(([n],i)=>'<sheet name="'+n+'" sheetId="'+(i+1)+'" r:id="r'+i+'"/>').join('')+'</sheets></workbook>',
-      'xl/_rels/workbook.xml.rels':relationships(tabs.map((_,i)=>['worksheet',sheet(i)]))
+      'xl/_rels/workbook.xml.rels':relationships([...tabs.map((_,i)=>['worksheet',sheet(i)]),['styles','styles.xml']]),
+      'xl/styles.xml':'<styleSheet xmlns="'+ss+'"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>'+
+        '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF11304A"/><bgColor indexed="64"/></patternFill></fill></fills>'+
+        '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'+
+        '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>'+
+        '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFill="1" applyFont="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>'+
+        '<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'
     };
     tabs.forEach(([title,rows],i)=>{
-      files['xl/'+sheet(i)]='<worksheet xmlns="'+ss+'"><cols><col min="1" max="1" width="46" customWidth="1"/><col min="2" max="12" width="'+(['Review','Notes'].includes(title)?65:28)+'" customWidth="1"/></cols><sheetData>'+
-        rows.map((row,j)=>'<row r="'+(j+1)+'">'+row.map((v,c)=>'<c r="'+String.fromCharCode(65+c)+(j+1)+'" '+(typeof v==='number'?'t="n"><v>'+(v/100).toFixed(2)+'</v>':'t="inlineStr"><is><t>'+esc(v??'Unavailable')+'</t></is>')+'</c>').join('')+'</row>').join('')+'</sheetData></worksheet>';
+      files['xl/'+sheet(i)]='<worksheet xmlns="'+ss+'"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="46" customWidth="1"/><col min="2" max="12" width="'+(['Review','Notes'].includes(title)?65:28)+'" customWidth="1"/></cols><sheetData>'+
+        rows.map((row,j)=>'<row r="'+(j+1)+'">'+row.map((v,c)=>'<c r="'+String.fromCharCode(65+c)+(j+1)+'" s="'+(j===0?1:typeof v==='number'?2:0)+'" '+(typeof v==='number'?'t="n"><v>'+(v/100).toFixed(2)+'</v>':'t="inlineStr"><is><t>'+esc(v??'Unavailable')+'</t></is>')+'</c>').join('')+'</row>').join('')+'</sheetData></worksheet>';
     });
     return zip(files);
   }
@@ -147,7 +153,7 @@ function annualExports(L) {
       const header=[...u(20),...u(0),...u(0),...u(0),...u(33),...l(~crc),...l(value.length),...l(value.length),...u(name.length),...u(0)];
       const local=Uint8Array.from([...l(0x04034b50),...header,...name]);
       body.push(local,value);
-      directory.push(...l(0x02014b50),...u(20),...header,...Array(14).fill(0),...l(offset),...name);
+      directory.push(...l(0x02014b50),...u(20),...header,...Array(10).fill(0),...l(offset),...name);
       offset+=local.length+value.length;
     }
     const n=Object.keys(files).length;
