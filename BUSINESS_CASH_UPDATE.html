@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0d182a">
+<title>Business Cash update · TradeFlow</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0d182a;color:#f1f5f9;font:16px/1.55 system-ui,sans-serif}
+main{max-width:36rem;margin:clamp(1.25rem,9vh,6rem) auto;padding:0 1rem}
+header{display:flex;align-items:center;justify-content:space-between;color:#bbcadb;font-size:.875rem}
+strong{color:#65e6d2;font-weight:700;font-size:1.1rem}
+h1{font-size:clamp(1.6rem,6vw,2rem);line-height:1.2;margin:1.25rem 0}
+section{background:#192941;border:1px solid #334863;padding:clamp(1rem,4vw,1.5rem);border-radius:16px}
+h2{font-size:1.2rem;margin:0;color:#99f6e4}
+section[data-state=waiting] h2,section[data-state=error] h2{color:#fcd38d}
+p{margin:.65rem 0 0}#detail{overflow-wrap:anywhere;color:#c2d3e7;font-size:.9rem}
+footer{color:#b6c6d9;font-size:.89rem;margin:1.25rem .25rem}
+a,button{display:inline-block;font:inherit;font-weight:650;margin-top:1.25rem;border:0;border-radius:9px;padding:.75rem 1.15rem;background:#5eead4;color:#0a2531;cursor:pointer;text-decoration:none}
+:focus-visible{outline:3px solid white;outline-offset:4px}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+<header><strong>TradeFlow</strong><span>31 December 2026</span></header>
+<h1>Business Cash update</h1>
+<section id="card">
+<div role="status" aria-live="polite">
+<h2 id="heading">Checking this browser…</h2>
+<p id="step">Keep this tab open while TradeFlow checks the application files.</p>
+<p id="detail"></p>
+</div>
+<button id="again" hidden>Check again</button>
+<a id="open" hidden href="./index.html?build=20261024-ui-stock-review-r1&amp;delivery=20261231-owner-wallet-r1">Open TradeFlow</a>
+</section>
+<footer>
+<p>Use the same browser and profile you use for TradeFlow. Keep your site data and installed app.</p>
+<p>This check only verifies application files. It does not check your sign-in, transactions or Live Sync.</p>
+</footer>
+</main>
+<script>
+'use strict';
+const expected='20261231-owner-wallet-r1';
+const shellHash='6c75ba9e57b4a3d9e387becfc367865abc4b9709d27e101e47f0d569df6f2d13';
+const scope=new URL('./',location.href).href;
+const sw=navigator.serviceWorker;
+const byId=id=>document.getElementById(id);
+function show(state,title,step,detail=''){
+  byId('card').dataset.state=state;
+  byId('heading').textContent=title;
+  byId('step').textContent=step;
+  byId('detail').textContent=detail;
+  byId('open').hidden=state!=='active';
+  byId('again').hidden=state!=='error' && state!=='missing';
+  byId('again').textContent=state==='missing'?'Check in this profile':'Check again';
+}
+function proofOf(worker){
+  return new Promise((resolve,reject)=>{
+    const nonce=crypto.randomUUID();
+    const timer=setTimeout(()=>finish(null),10000);
+    function finish(proof){
+      clearTimeout(timer);
+      sw.removeEventListener('message',receive);
+      if(proof)resolve(proof);
+      else reject(Error('The installed app did not confirm its release.'));
+    }
+    function receive({source,data}){
+      if(source===worker && data?.type==='ZEZMS_RUNTIME_INTEGRITY_RESPONSE' && data.nonce===nonce)finish(data);
+    }
+    sw.addEventListener('message',receive);
+    try{worker.postMessage({type:'ZEZMS_RUNTIME_INTEGRITY_PROBE',nonce});}
+    catch{finish(null);}
+  });
+}
+async function installed(reg){
+  const start=Date.now();
+  while(reg.installing || reg.active?.state==='activating' || (!reg.active && reg.waiting)){
+    const elapsed=Math.floor((Date.now()-start)/1000);
+    if(elapsed>=300)throw Error('Still installing. Check again to follow the same download.');
+    show('busy','Downloading and checking files…','Keep this tab open and stay online. This can take several minutes.',elapsed+' seconds elapsed');
+    const worker=reg.installing;
+    await new Promise(resolve=>setTimeout(resolve,500));
+    if(worker?.state==='redundant' && !reg.waiting && !reg.installing && reg.active!==worker)
+      throw Error('The download did not pass verification. Your previous installation was kept.');
+  }
+  const worker=reg.waiting || reg.active;
+  if(!worker)throw Error('No installed release answered.');
+  const proof=await proofOf(worker);
+  if(proof.verified!==true || typeof proof.delivery!=='string' || !proof.delivery)throw Error('The installed release could not be verified.');
+  return {worker,proof};
+}
+async function networkCheck(request){
+  let timer;
+  try{
+    return await Promise.race([request,new Promise((_,reject)=>{
+      timer=setTimeout(()=>reject(Error('The network check is taking longer than expected. Check again to follow the download.')),60000);
+    })]);
+  }finally{clearTimeout(timer);}
+}
+async function check(allowInstall=false){
+  show('busy','Checking this browser…','Keep this tab open while TradeFlow checks the application files.');
+  try{
+    if(!sw || !crypto.subtle)throw Error('Use the regular browser where you normally open TradeFlow.');
+    let reg=await sw.getRegistration(scope);
+    if(reg?.scope!==scope){
+      if(!allowInstall)return show('missing','Check your browser profile','No TradeFlow installation was found here. Open this link in your usual TradeFlow profile. If this is already the right profile, you can check for the app files here.','Do not set up a new device.');
+      reg=await networkCheck(sw.register('./sw.js?v=20261024-ui-stock-review-r1',{scope}));
+    }
+    if(reg.scope!==scope)throw Error('This installation belongs to a different site.');
+    // A pending installation can finish without another network update.
+    const idle=reg.active?.state==='activated' && !reg.waiting && !reg.installing;
+    let result;
+    try{result=await installed(reg);}
+    catch(error){
+      // A much older worker may not understand release probes. Still request
+      // a normal update, but never report success without a verified response.
+      if(!idle || reg.installing || reg.waiting)throw error;
+    }
+    if(!result || result.proof.delivery.slice(0,8)<expected.slice(0,8)){
+      show('busy','Checking for Business Cash…','Keep this tab open and stay online.',result?'Installed release · '+result.proof.delivery:'');
+      await networkCheck(reg.update());
+      result=await installed(reg);
+    }
+    const {worker,proof}=result;
+    if(proof.delivery!==expected){
+      const newer=proof.delivery.slice(0,8)>=expected.slice(0,8);
+      return show('error',newer?'Different release found':'Previous release still installed',
+        newer?'Use the current TradeFlow update link. This check is for the 31 December release.':'The browser has not received Business Cash yet. Stay online and check again in a few minutes.',
+        'Release · '+proof.delivery);
+    }
+    // Read only the app shell from the generation that answered this probe.
+    const response=proof.cache && await caches.match(new URL('index.html',scope).href,{cacheName:proof.cache,ignoreVary:true});
+    if(!response?.ok)throw Error('The saved application page is missing.');
+    const bytes=await crypto.subtle.digest('SHA-256',await response.arrayBuffer());
+    if(Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('')!==shellHash)
+      throw Error('The saved application page does not match Business Cash.');
+    if(reg.waiting===worker && worker.state==='installed'){
+      return show('waiting','Ready to finish','Save any work. Close every TradeFlow tab and installed app window on this device. Close this update tab last. Then reopen this link in the same browser.',
+        'Refreshing this tab keeps the previous version open.');
+    }
+    if(reg.active!==worker || worker.state!=='activated' || reg.installing || reg.waiting || (sw.controller && sw.controller!==worker))
+      throw Error('The browser is switching versions. Check again in a moment.');
+    show('active','Business Cash is active','Open TradeFlow and sign in as Owner. In Cash Balances, look for “Personal · Owner only” under Personal Wallet.',
+      'The sign-in screen still shows v3.31.19.');
+  }catch(error){
+    show('error','Update not confirmed','Keep your site data. Check your connection and try again. If this repeats, share a screenshot of this page.',String(error.message||error));
+  }
+}
+byId('again').onclick=()=>check(byId('card').dataset.state==='missing');
+check();
+</script>
+</body>
+</html>
