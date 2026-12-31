@@ -41,7 +41,11 @@ test('reversing storage edits reproduces the prior verified app, including the o
   const {withoutPriceAdjTouch,transformPriceAdjTouch,edits:touchEdits}=require('../tools/price-adj-touch-transform.cjs');
   const {edits:changes,transformSyncStatements,withoutSyncStatements}=require('../tools/sync-statements-transform.cjs');
   const {transformAnnual,edits:annual,withoutAnnual}=require('../tools/annual-statements-transform.cjs');
-  const updated=d.assembledShell(d.assetBytes('index.html').toString());
+  const {transformOwnerWallet,edits:walletEdits,withoutOwnerWallet}=require('../tools/owner-wallet-transform.cjs');
+  const walletShell=d.assembledShell(d.assetBytes('index.html').toString());
+  const updated=withoutOwnerWallet(walletShell);
+  assert.equal(d.sha(updated.replace(d.DELIVERY,'20261226-annual-accounts-r1')),'f9f961a88e6599424b77f7bda6add737ab8f498009f70a65dd9a87a27926d0ad');
+  assert.ok(transformOwnerWallet(updated,walletEdits())===walletShell);
   const deployed=withoutAnnual(updated);
   assert.equal(d.sha(deployed.replace(d.DELIVERY,'20261225-sync-statements-r1')),'c5d6219da4c0834b2e5328cce538f34b8e74d0b318879f8c538031c80abfce39');
   assert.ok(transformAnnual(deployed,annual())===updated);

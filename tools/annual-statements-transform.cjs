@@ -428,6 +428,7 @@ function transformAnnual(html,changes){
   return html;
 }
 function withoutAnnual(html){
+  html=require('./owner-wallet-transform.cjs').withoutOwnerWallet(html);
   return html.includes('function installAnnual(')?transformAnnual(html,edits().reverse().map(([a,b,n])=>[b,a,n])):html;
 }
 module.exports={edits,navigationEdits,transformAnnual,withoutAnnual};
